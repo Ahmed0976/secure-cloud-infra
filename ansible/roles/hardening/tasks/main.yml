@@ -1,0 +1,51 @@
+---
+- name: Apply all OS security updates
+  yum:
+    name: "*"
+    state: latest
+    security: yes
+  when: inventory_hostname in groups['bastion']
+
+- name: Disable root SSH login
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?PermitRootLogin'
+    line: 'PermitRootLogin no'
+    state: present
+
+- name: Disable SSH password authentication (enforce key-based auth)
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?PasswordAuthentication'
+    line: 'PasswordAuthentication no'
+    state: present
+
+- name: Enable SSH public key authentication
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?PubkeyAuthentication'
+    line: 'PubkeyAuthentication yes'
+    state: present
+
+- name: Restart sshd service
+  service:
+    name: sshd
+    state: restarted
+
+- name: Restrict cron to authorised users only
+  copy:
+    dest: /etc/cron.allow
+    content: |
+      root
+      ec2-user
+    owner: root
+    group: root
+    mode: '0600'
+
+- name: Disable unnecessary services (postfix)
+  service:
+    name: postfix
+    state: stopped
+    enabled: no
+  ignore_errors: yes
+...

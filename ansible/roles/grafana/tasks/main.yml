@@ -1,0 +1,50 @@
+---
+- name: Create grafana system user
+  user:
+    name: grafana
+    shell: /sbin/nologin
+    system: yes
+    create_home: no
+
+- name: Create /opt/grafana directory
+  file:
+    path: /opt/grafana
+    state: directory
+    owner: grafana
+    group: grafana
+    mode: '0755'
+
+- name: Extract grafana archive to /opt/grafana
+  unarchive:
+    src: "{{ playbook_dir }}/files/grafana-11.1.0.linux-amd64.tar.gz"
+    dest: /opt/grafana
+    extra_opts: [--strip-components=1]
+    owner: grafana
+    group: grafana
+
+- name: Create grafana systemd service
+  copy:
+    dest: /etc/systemd/system/grafana-server.service
+    content: |
+      [Unit]
+      Description=Grafana Server
+      After=network.target
+
+      [Service]
+      User=grafana
+      Group=grafana
+      Type=simple
+      WorkingDirectory=/opt/grafana
+      ExecStart=/opt/grafana/bin/grafana server --homepath=/opt/grafana
+
+      [Install]
+      WantedBy=multi-user.target
+
+- name: Reload systemd and start grafana-server
+  systemd:
+    name: grafana-server
+    daemon_reload: yes
+    state: started
+    enabled: yes
+
+...

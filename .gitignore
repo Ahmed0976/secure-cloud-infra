@@ -1,0 +1,20 @@
+cat << 'EOF' > .gitignore
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+tfplan
+.terraform.lock.hcl
+
+# SSH & Keys
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+
+# OS & Editor
+.DS_Store
+.vscode/
+EOF
+ansible/files/*.tar.gz

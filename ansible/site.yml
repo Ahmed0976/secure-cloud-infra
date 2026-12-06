@@ -1,0 +1,24 @@
+---
+- name: Harden all EC2 instances (CIS Level 1)
+  hosts: all
+  become: yes
+  roles:
+    - hardening
+- name: Install Node Exporter on private instances
+  hosts: private
+  become: yes
+  roles:
+    - node_exporter
+- name: Install Prometheus on monitoring server
+  hosts: monitoring
+  become: yes
+  roles:
+    - prometheus
+- name: Install Grafana on monitoring server
+  hosts: monitoring
+  become: yes
+  roles:
+    - grafana
+
+
+...
