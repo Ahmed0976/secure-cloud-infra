@@ -27,7 +27,7 @@ resource "aws_security_group" "bastion_sg" {
 # Security Group for Private Instances (App & Monitoring)
 resource "aws_security_group" "private_sg" {
   name        = "tm471-private-sg"
-    description = "Allow SSH from Bastion and Node Exporter from private subnet"
+  description = "Allow SSH from Bastion and Node Exporter from private subnet"
   vpc_id      = aws_vpc.main.id
 
   ingress {
