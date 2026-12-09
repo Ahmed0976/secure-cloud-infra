@@ -29,13 +29,38 @@ resource "aws_security_group_rule" "bastion_in_node_exporter" {
   source_security_group_id = aws_security_group.private_sg.id
 }
 
-resource "aws_security_group_rule" "bastion_out_all" {
+resource "aws_security_group_rule" "bastion_in_alert_relay" {
+  type                     = "ingress"
+  description              = "Allowlisted HTTPS relay for Alertmanager notifications from private subnet"
+  security_group_id        = aws_security_group.bastion_sg.id
+  from_port                = 8888
+  to_port                  = 8888
+  protocol                 = "tcp"
+  source_security_group_id = aws_security_group.private_sg.id
+}
+
+resource "aws_security_group_rule" "bastion_out_vpc" {
   type              = "egress"
-  description       = "Outbound traffic from Bastion for OS updates, SSH forwarding, and alert delivery"
+  description       = "Internal VPC egress for SSH ProxyJump and tunnels to private hosts"
   security_group_id = aws_security_group.bastion_sg.id
   from_port         = 0
   to_port           = 0
   protocol          = "-1"
+  cidr_blocks       = [var.vpc_cidr]
+}
+
+# Intentional architectural decision: The Bastion Host requires outbound HTTPS (TCP/443)
+# to 0.0.0.0/0 to download Amazon Linux 2023 dnf security patches from dynamic AWS CDN
+# endpoints and to forward Alertmanager notifications through its allowlisted relay to
+# api.telegram.org whose edge IPs rotate dynamically.
+#tfsec:ignore:aws-ec2-no-public-egress-sgr
+resource "aws_security_group_rule" "bastion_out_https" {
+  type              = "egress"
+  description       = "Outbound HTTPS to internet for AL2023 dnf security updates and Alertmanager delivery"
+  security_group_id = aws_security_group.bastion_sg.id
+  from_port         = 443
+  to_port           = 443
+  protocol          = "tcp"
   cidr_blocks       = ["0.0.0.0/0"]
 }
 
@@ -90,16 +115,6 @@ resource "aws_security_group_rule" "private_in_prometheus" {
   source_security_group_id = aws_security_group.bastion_sg.id
 }
 
-resource "aws_security_group_rule" "private_out_vpc" {
-  type              = "egress"
-  description       = "Outbound traffic restricted to internal VPC CIDR"
-  security_group_id = aws_security_group.private_sg.id
-  from_port         = 0
-  to_port           = 0
-  protocol          = "-1"
-  cidr_blocks       = [var.vpc_cidr]
-}
-
 resource "aws_security_group_rule" "private_in_alertmanager" {
   type                     = "ingress"
   description              = "Alertmanager UI and API from Bastion SSH tunnel"
@@ -110,12 +125,12 @@ resource "aws_security_group_rule" "private_in_alertmanager" {
   source_security_group_id = aws_security_group.bastion_sg.id
 }
 
-resource "aws_security_group_rule" "bastion_in_alert_relay" {
-  type                     = "ingress"
-  description              = "Allowlisted HTTPS relay for Alertmanager notifications from private subnet"
-  security_group_id        = aws_security_group.bastion_sg.id
-  from_port                = 8888
-  to_port                  = 8888
-  protocol                 = "tcp"
-  source_security_group_id = aws_security_group.private_sg.id
+resource "aws_security_group_rule" "private_out_vpc" {
+  type              = "egress"
+  description       = "Outbound traffic restricted strictly to internal VPC CIDR"
+  security_group_id = aws_security_group.private_sg.id
+  from_port         = 0
+  to_port           = 0
+  protocol          = "-1"
+  cidr_blocks       = [var.vpc_cidr]
 }

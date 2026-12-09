@@ -1,4 +1,3 @@
----
 name: Terraform Security & Validation
 
 on:
@@ -16,7 +15,6 @@ jobs:
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
-        
 
       - name: Terraform Format Check
         run: terraform -chdir=terraform fmt -check
@@ -35,6 +33,4 @@ jobs:
         uses: aquasecurity/tfsec-action@v1.0.3
         with:
           working_directory: terraform
-          soft_fail: true
-
-...
+          soft_fail: false

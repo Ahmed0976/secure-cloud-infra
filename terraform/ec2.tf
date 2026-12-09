@@ -33,6 +33,12 @@ resource "aws_instance" "bastion" {
   key_name                    = aws_key_pair.project_key.key_name
   associate_public_ip_address = false
 
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
+
   root_block_device {
     encrypted = true
   }
@@ -51,6 +57,12 @@ resource "aws_instance" "app_server" {
   key_name               = aws_key_pair.project_key.key_name
   iam_instance_profile   = aws_iam_instance_profile.ec2_profile.name
 
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
+
   root_block_device {
     encrypted = true
   }
@@ -68,6 +80,12 @@ resource "aws_instance" "monitoring_server" {
   vpc_security_group_ids = [aws_security_group.private_sg.id]
   key_name               = aws_key_pair.project_key.key_name
   iam_instance_profile   = aws_iam_instance_profile.ec2_profile.name
+
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
 
   root_block_device {
     encrypted = true
