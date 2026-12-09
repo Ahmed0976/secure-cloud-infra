@@ -1,30 +1,80 @@
 ---
 - name: Create grafana system user
-  user:
+  ansible.builtin.user:
     name: grafana
     shell: /sbin/nologin
-    system: yes
-    create_home: no
+    system: true
+    create_home: false
 
-- name: Create /opt/grafana directory
-  file:
-    path: /opt/grafana
+- name: Create grafana installation, config, data, and provisioning directories
+  ansible.builtin.file:
+    path: "{{ item }}"
     state: directory
     owner: grafana
     group: grafana
-    mode: '0755'
+    mode: '0750'
+  loop:
+    - /opt/grafana
+    - /etc/grafana
+    - /etc/grafana/provisioning
+    - /etc/grafana/provisioning/datasources
+    - /etc/grafana/provisioning/dashboards
+    - /var/lib/grafana
+    - /var/lib/grafana/dashboards
+    - /var/log/grafana
 
 - name: Extract grafana archive to /opt/grafana
-  unarchive:
-    src: "{{ playbook_dir }}/files/grafana-11.1.0.linux-amd64.tar.gz"
+  ansible.builtin.unarchive:
+    src: "{{ playbook_dir }}/files/grafana-{{ grafana_version }}.linux-amd64.tar.gz"
     dest: /opt/grafana
     extra_opts: [--strip-components=1]
     owner: grafana
     group: grafana
 
-- name: Create grafana systemd service
-  copy:
+- name: Render grafana.ini with vaulted admin password and anonymous access disabled
+  ansible.builtin.template:
+    src: grafana.ini.j2
+    dest: /etc/grafana/grafana.ini
+    owner: root
+    group: grafana
+    mode: '0640'
+  no_log: true
+  register: grafana_ini_rendered
+  notify: Restart grafana-server
+
+- name: Provision default Prometheus datasource
+  ansible.builtin.copy:
+    src: datasource-prometheus.yml
+    dest: /etc/grafana/provisioning/datasources/prometheus.yml
+    owner: root
+    group: grafana
+    mode: '0640'
+  notify: Restart grafana-server
+
+- name: Provision dashboard file provider
+  ansible.builtin.copy:
+    src: dashboards-provider.yml
+    dest: /etc/grafana/provisioning/dashboards/default.yml
+    owner: root
+    group: grafana
+    mode: '0640'
+  notify: Restart grafana-server
+
+- name: Deploy 4-panel Infrastructure Overview dashboard JSON
+  ansible.builtin.copy:
+    src: infrastructure-overview.json
+    dest: /var/lib/grafana/dashboards/infrastructure-overview.json
+    owner: grafana
+    group: grafana
+    mode: '0640'
+  notify: Restart grafana-server
+
+- name: Create grafana-server systemd unit using /etc/grafana/grafana.ini
+  ansible.builtin.copy:
     dest: /etc/systemd/system/grafana-server.service
+    owner: root
+    group: root
+    mode: '0644'
     content: |
       [Unit]
       Description=Grafana Server
@@ -35,16 +85,33 @@
       Group=grafana
       Type=simple
       WorkingDirectory=/opt/grafana
-      ExecStart=/opt/grafana/bin/grafana server --homepath=/opt/grafana
+      ExecStart=/opt/grafana/bin/grafana server --homepath=/opt/grafana --config=/etc/grafana/grafana.ini
+      Restart=on-failure
 
       [Install]
       WantedBy=multi-user.target
+  notify: Restart grafana-server
 
-- name: Reload systemd and start grafana-server
-  systemd:
+- name: Enable and start grafana-server
+  ansible.builtin.systemd:
     name: grafana-server
-    daemon_reload: yes
+    daemon_reload: true
     state: started
-    enabled: yes
+    enabled: true
 
-...
+- name: Ensure existing SQLite admin password matches vaulted credential
+  ansible.builtin.command:
+    argv:
+      - /opt/grafana/bin/grafana
+      - cli
+      - --homepath
+      - /opt/grafana
+      - --config
+      - /etc/grafana/grafana.ini
+      - admin
+      - reset-admin-password
+      - "{{ vault_grafana_admin_password }}"
+  become: true
+  become_user: grafana
+  no_log: true
+  when: grafana_ini_rendered.changed
