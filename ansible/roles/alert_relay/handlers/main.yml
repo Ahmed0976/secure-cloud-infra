@@ -1,0 +1,5 @@
+---
+- name: Restart alert-relay
+  ansible.builtin.systemd:
+    name: alert-relay
+    state: restarted

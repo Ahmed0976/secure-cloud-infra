@@ -1,0 +1,80 @@
+---
+- name: Create alertmanager system user
+  ansible.builtin.user:
+    name: alertmanager
+    shell: /sbin/nologin
+    system: true
+    create_home: false
+
+- name: Create alertmanager directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: alertmanager
+    group: alertmanager
+    mode: '0750'
+  loop:
+    - /opt/alertmanager
+    - /etc/alertmanager
+    - /var/lib/alertmanager
+
+- name: Extract alertmanager archive to /opt/alertmanager
+  ansible.builtin.unarchive:
+    src: "{{ playbook_dir }}/files/alertmanager-{{ alertmanager_version }}.linux-amd64.tar.gz"
+    dest: /opt/alertmanager
+    extra_opts: [--strip-components=1]
+    owner: alertmanager
+    group: alertmanager
+
+- name: Write vaulted Telegram bot token to restricted file
+  ansible.builtin.copy:
+    dest: /etc/alertmanager/telegram_bot_token
+    content: "{{ vault_telegram_bot_token }}"
+    owner: alertmanager
+    group: alertmanager
+    mode: '0600'
+  no_log: true
+  notify: Restart alertmanager
+
+- name: Render and validate alertmanager.yml configuration
+  ansible.builtin.template:
+    src: alertmanager.yml.j2
+    dest: /etc/alertmanager/alertmanager.yml
+    owner: alertmanager
+    group: alertmanager
+    mode: '0640'
+    validate: '/opt/alertmanager/amtool check-config %s'
+  notify: Restart alertmanager
+
+- name: Create alertmanager systemd service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/alertmanager.service
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      [Unit]
+      Description=Prometheus Alertmanager
+      After=network.target
+
+      [Service]
+      User=alertmanager
+      Group=alertmanager
+      Type=simple
+      WorkingDirectory=/opt/alertmanager
+      ExecStart=/opt/alertmanager/alertmanager \
+        --config.file=/etc/alertmanager/alertmanager.yml \
+        --storage.path=/var/lib/alertmanager \
+        --web.listen-address=0.0.0.0:{{ alertmanager_port }}
+      Restart=on-failure
+
+      [Install]
+      WantedBy=multi-user.target
+  notify: Restart alertmanager
+
+- name: Enable and start alertmanager service
+  ansible.builtin.systemd:
+    name: alertmanager
+    daemon_reload: true
+    enabled: true
+    state: started

@@ -5,11 +5,23 @@
   roles:
     - hardening
 
+- name: Configure allowlisted HTTPS alert relay on Bastion
+  hosts: bastion
+  become: true
+  roles:
+    - alert_relay
+
 - name: Install Node Exporter on all instances (bastion, app, monitoring)
   hosts: all
   become: true
   roles:
     - node_exporter
+
+- name: Install Alertmanager on monitoring server
+  hosts: monitoring
+  become: true
+  roles:
+    - alertmanager
 
 - name: Install Prometheus on monitoring server
   hosts: monitoring

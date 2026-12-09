@@ -99,3 +99,23 @@ resource "aws_security_group_rule" "private_out_vpc" {
   protocol          = "-1"
   cidr_blocks       = [var.vpc_cidr]
 }
+
+resource "aws_security_group_rule" "private_in_alertmanager" {
+  type                     = "ingress"
+  description              = "Alertmanager UI and API from Bastion SSH tunnel"
+  security_group_id        = aws_security_group.private_sg.id
+  from_port                = 9093
+  to_port                  = 9093
+  protocol                 = "tcp"
+  source_security_group_id = aws_security_group.bastion_sg.id
+}
+
+resource "aws_security_group_rule" "bastion_in_alert_relay" {
+  type                     = "ingress"
+  description              = "Allowlisted HTTPS relay for Alertmanager notifications from private subnet"
+  security_group_id        = aws_security_group.bastion_sg.id
+  from_port                = 8888
+  to_port                  = 8888
+  protocol                 = "tcp"
+  source_security_group_id = aws_security_group.private_sg.id
+}

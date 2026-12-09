@@ -1,0 +1,5 @@
+---
+alertmanager_version: "0.27.0"
+alertmanager_port: 9093
+alertmanager_repeat_interval: "4h"
+alertmanager_relay_port: 8888

@@ -1,0 +1,18 @@
+{% set bastion_host = groups['bastion'][0] %}
+{% set bastion_priv = hostvars[bastion_host]['private_ip'] | default(hostvars[bastion_host]['ansible_default_ipv4']['address']) %}
+route:
+  receiver: 'telegram'
+  group_by: ['alertname', 'instance']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: {{ alertmanager_repeat_interval }}
+
+receivers:
+  - name: 'telegram'
+    telegram_configs:
+      - bot_token_file: '/etc/alertmanager/telegram_bot_token'
+        chat_id: {{ vault_telegram_chat_id }}
+        parse_mode: ''
+        send_resolved: true
+        http_config:
+          proxy_url: 'http://{{ bastion_priv }}:{{ alertmanager_relay_port }}'
