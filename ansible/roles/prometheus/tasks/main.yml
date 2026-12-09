@@ -1,13 +1,13 @@
 ---
 - name: Create prometheus system user
-  user:
+  ansible.builtin.user:
     name: prometheus
     shell: /sbin/nologin
-    system: yes
-    create_home: no
+    system: true
+    create_home: false
 
 - name: Create prometheus directories
-  file:
+  ansible.builtin.file:
     path: "{{ item }}"
     state: directory
     owner: prometheus
@@ -15,49 +15,40 @@
     mode: '0755'
   loop:
     - /etc/prometheus
+    - /etc/prometheus/rules
     - /var/lib/prometheus
 
 - name: Extract prometheus archive to /tmp
-  unarchive:
-    src: "{{ playbook_dir }}/files/prometheus-2.53.0.linux-amd64.tar.gz"
+  ansible.builtin.unarchive:
+    src: "{{ playbook_dir }}/files/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz"
     dest: /tmp/
 
 - name: Copy prometheus binaries
-  copy:
-    src: "/tmp/prometheus-2.53.0.linux-amd64/{{ item }}"
+  ansible.builtin.copy:
+    src: "/tmp/prometheus-{{ prometheus_version }}.linux-amd64/{{ item }}"
     dest: "/usr/local/bin/{{ item }}"
     owner: prometheus
     group: prometheus
     mode: '0755'
-    remote_src: yes
+    remote_src: true
   loop:
     - prometheus
     - promtool
 
-- name: Configure prometheus.yml
-  copy:
+- name: Render prometheus.yml from inventory targets
+  ansible.builtin.template:
+    src: prometheus.yml.j2
     dest: /etc/prometheus/prometheus.yml
     owner: prometheus
     group: prometheus
     mode: '0644'
-    content: |
-      global:
-        scrape_interval: 15s
-
-      scrape_configs:
-        - job_name: 'prometheus'
-          static_configs:
-            - targets: ['localhost:9090']
-
-        - job_name: 'node_exporter'
-          static_configs:
-            - targets:
-              - '10.0.2.54:9100'
-              - '10.0.2.71:9100'
+    validate: '/usr/local/bin/promtool check config %s'
+  notify: Restart prometheus
 
 - name: Create prometheus systemd service
-  copy:
+  ansible.builtin.copy:
     dest: /etc/systemd/system/prometheus.service
+    mode: '0644'
     content: |
       [Unit]
       Description=Prometheus Monitoring
@@ -73,12 +64,11 @@
 
       [Install]
       WantedBy=multi-user.target
+  notify: Restart prometheus
 
 - name: Reload systemd and start prometheus
-  systemd:
+  ansible.builtin.systemd:
     name: prometheus
-    daemon_reload: yes
+    daemon_reload: true
     state: started
-    enabled: yes
-
-...
+    enabled: true

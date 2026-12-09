@@ -1,75 +1,101 @@
 # Security Group for Bastion Host (Public Subnet)
 resource "aws_security_group" "bastion_sg" {
   name        = "tm471-bastion-sg"
-  description = "Allow SSH only from admin IP"
+  description = "Allow SSH only from admin IP and internal monitoring from private subnet"
   vpc_id      = aws_vpc.main.id
-
-  ingress {
-    description = "SSH from Admin IP"
-    from_port   = 22
-    to_port     = 22
-    protocol    = "tcp"
-    cidr_blocks = [var.admin_ip]
-  }
-
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
 
   tags = {
     Name = "tm471-bastion-sg"
   }
 }
 
+resource "aws_security_group_rule" "bastion_in_ssh" {
+  type              = "ingress"
+  description       = "SSH from Admin IP"
+  security_group_id = aws_security_group.bastion_sg.id
+  from_port         = 22
+  to_port           = 22
+  protocol          = "tcp"
+  cidr_blocks       = [var.admin_ip]
+}
+
+resource "aws_security_group_rule" "bastion_in_node_exporter" {
+  type                     = "ingress"
+  description              = "Node Exporter scrape from Prometheus in private subnet"
+  security_group_id        = aws_security_group.bastion_sg.id
+  from_port                = 9100
+  to_port                  = 9100
+  protocol                 = "tcp"
+  source_security_group_id = aws_security_group.private_sg.id
+}
+
+resource "aws_security_group_rule" "bastion_out_all" {
+  type              = "egress"
+  description       = "Outbound traffic from Bastion for OS updates, SSH forwarding, and alert delivery"
+  security_group_id = aws_security_group.bastion_sg.id
+  from_port         = 0
+  to_port           = 0
+  protocol          = "-1"
+  cidr_blocks       = ["0.0.0.0/0"]
+}
+
 # Security Group for Private Instances (App & Monitoring)
 resource "aws_security_group" "private_sg" {
   name        = "tm471-private-sg"
-  description = "Allow SSH from Bastion and Node Exporter from private subnet"
+  description = "Allow SSH and tunnels from Bastion and Node Exporter within VPC"
   vpc_id      = aws_vpc.main.id
-
-  ingress {
-    description     = "SSH from Bastion Host"
-    from_port       = 22
-    to_port         = 22
-    protocol        = "tcp"
-    security_groups = [aws_security_group.bastion_sg.id]
-  }
-
-  ingress {
-    description = "Node Exporter metrics from private subnet"
-    from_port   = 9100
-    to_port     = 9100
-    protocol    = "tcp"
-    self        = true
-  }
-
-  ingress {
-    description     = "Grafana from Bastion SSH tunnel"
-    from_port       = 3000
-    to_port         = 3000
-    protocol        = "tcp"
-    security_groups = [aws_security_group.bastion_sg.id]
-  }
-
-  ingress {
-    description     = "Prometheus from Bastion SSH tunnel"
-    from_port       = 9090
-    to_port         = 9090
-    protocol        = "tcp"
-    security_groups = [aws_security_group.bastion_sg.id]
-  }
-
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
 
   tags = {
     Name = "tm471-private-sg"
   }
+}
+
+resource "aws_security_group_rule" "private_in_ssh" {
+  type                     = "ingress"
+  description              = "SSH from Bastion Host"
+  security_group_id        = aws_security_group.private_sg.id
+  from_port                = 22
+  to_port                  = 22
+  protocol                 = "tcp"
+  source_security_group_id = aws_security_group.bastion_sg.id
+}
+
+resource "aws_security_group_rule" "private_in_node_exporter_self" {
+  type              = "ingress"
+  description       = "Node Exporter metrics between private instances"
+  security_group_id = aws_security_group.private_sg.id
+  from_port         = 9100
+  to_port           = 9100
+  protocol          = "tcp"
+  self              = true
+}
+
+resource "aws_security_group_rule" "private_in_grafana" {
+  type                     = "ingress"
+  description              = "Grafana UI from Bastion SSH tunnel"
+  security_group_id        = aws_security_group.private_sg.id
+  from_port                = 3000
+  to_port                  = 3000
+  protocol                 = "tcp"
+  source_security_group_id = aws_security_group.bastion_sg.id
+}
+
+resource "aws_security_group_rule" "private_in_prometheus" {
+  type                     = "ingress"
+  description              = "Prometheus UI from Bastion SSH tunnel"
+  security_group_id        = aws_security_group.private_sg.id
+  from_port                = 9090
+  to_port                  = 9090
+  protocol                 = "tcp"
+  source_security_group_id = aws_security_group.bastion_sg.id
+}
+
+resource "aws_security_group_rule" "private_out_vpc" {
+  type              = "egress"
+  description       = "Outbound traffic restricted to internal VPC CIDR"
+  security_group_id = aws_security_group.private_sg.id
+  from_port         = 0
+  to_port           = 0
+  protocol          = "-1"
+  cidr_blocks       = [var.vpc_cidr]
 }

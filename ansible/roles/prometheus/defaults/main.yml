@@ -1,0 +1,13 @@
+---
+prometheus_version: "2.53.0"
+prometheus_scrape_interval: "15s"
+prometheus_evaluation_interval: "15s"
+prometheus_node_exporter_port: 9100
+prometheus_alertmanager_target: "localhost:9093"
+prometheus_target_groups:
+  - group: bastion
+    role: bastion
+  - group: app
+    role: app
+  - group: monitoring
+    role: monitoring
