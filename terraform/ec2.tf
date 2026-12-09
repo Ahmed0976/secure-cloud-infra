@@ -1,7 +1,4 @@
 # Latest Amazon Linux 2023 x86_64 AMI via official AWS SSM public parameter.
-# Using the canonical SSM parameter is more reliable than AMI name wildcard
-# filtering because AWS updates it atomically to the latest validated release
-# without matching deprecated, release-candidate, or variant image names.
 data "aws_ssm_parameter" "al2023_ami" {
   name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
 }
@@ -12,14 +9,29 @@ resource "aws_key_pair" "project_key" {
   public_key = file("~/.ssh/aws-project-key.pub")
 }
 
-# 1. Bastion Host (Public Subnet)
+# Static Elastic IP for Bastion Host
+resource "aws_eip" "bastion" {
+  domain     = "vpc"
+  depends_on = [aws_internet_gateway.igw]
+
+  tags = {
+    Name = "tm471-bastion-eip"
+  }
+}
+
+resource "aws_eip_association" "bastion" {
+  instance_id   = aws_instance.bastion.id
+  allocation_id = aws_eip.bastion.id
+}
+
+# 1. Bastion Host (Public Subnet - public IP comes exclusively from Elastic IP)
 resource "aws_instance" "bastion" {
   ami                         = nonsensitive(data.aws_ssm_parameter.al2023_ami.value)
   instance_type               = var.instance_type
   subnet_id                   = aws_subnet.public.id
   vpc_security_group_ids      = [aws_security_group.bastion_sg.id]
   key_name                    = aws_key_pair.project_key.key_name
-  associate_public_ip_address = true
+  associate_public_ip_address = false
 
   root_block_device {
     encrypted = true

@@ -1,6 +1,11 @@
 output "bastion_public_ip" {
-  description = "Public IP of the Bastion Host"
-  value       = aws_instance.bastion.public_ip
+  description = "Elastic IP address associated with the Bastion Host"
+  value       = aws_eip.bastion.public_ip
+}
+
+output "bastion_private_ip" {
+  description = "Private VPC IP address of the Bastion Host"
+  value       = aws_instance.bastion.private_ip
 }
 
 output "app_server_private_ip" {
