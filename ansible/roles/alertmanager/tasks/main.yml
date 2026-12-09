@@ -65,7 +65,7 @@
       ExecStart=/opt/alertmanager/alertmanager \
         --config.file=/etc/alertmanager/alertmanager.yml \
         --storage.path=/var/lib/alertmanager \
-        --web.listen-address=0.0.0.0:{{ alertmanager_port }}
+        --web.listen-address=:{{ alertmanager_port }}
       Restart=on-failure
 
       [Install]
