@@ -204,7 +204,7 @@ Defined in `ansible/roles/prometheus/templates/alert_rules.yml.j2` and validated
 3. **Strict SSH Host Key Verification:** `host_key_checking = True` is enforced in `ansible.cfg` with no `StrictHostKeyChecking=no` overrides; `scripts/bootstrap_known_hosts.sh` populates `~/.ssh/known_hosts` for the Bastion and scans private hosts through the verified Bastion tunnel.
 4. **IMDSv2 & Encrypted EBS:** Every EC2 instance enforces `http_tokens = "required"` (`hop_limit = 1`) to mitigate SSRF credential theft, and encrypts root EBS volumes at rest.
 5. **CloudTrail vs. VPC Flow Logs (Defense-in-Depth Auditing):**
-   - **CloudTrail** answers *"Who performed which AWS control-plane API action, when, and from where?"* (e.g., Security Group edits, IAM changes, instance launches), stored in a private, versioned, KMS-encrypted S3 bucket with log file integrity validation and 90-day lifecycle expiration.
+   - **CloudTrail** answers *"Who performed which AWS control-plane API action, when, and from where?"* (e.g., Security Group edits, IAM changes, instance launches), stored in a private, versioned, KMS-encrypted S3 bucket with log file integrity validation and 90-day lifecycle expiration. The CloudTrail audit bucket intentionally does not record S3 server access logs into itself, avoiding an unbounded self-logging feedback loop, and sets `force_destroy = false` so audit evidence cannot be wiped accidentally. Recording S3 access logs properly would require a second dedicated access-log bucket with its own lifecycle expiration rule and its own bucket policy condition granting `logging.s3.amazonaws.com` write permissions.
    - **VPC Flow Logs** answer *"What network packets actually traversed or were rejected by VPC network interfaces?"* (e.g., blocked SSH scans, lateral movement attempts), delivered to a KMS-encrypted CloudWatch Log Group with 30-day retention. Both are required because control-plane abuse and data-plane network reconnaissance occur on completely separate layers.
 6. **Allowlisted Bastion HTTPS Relay for Private Alerting:** Instead of adding a paid NAT Gateway that opens full outbound internet routing for private instances, a minimal Python `CONNECT` proxy bound strictly to the Bastion's private IP (`:8888`) forwards **only** `api.telegram.org:443` for Alertmanager.
 
@@ -213,6 +213,7 @@ Every suppression in Terraform carries an inline comment and is documented below
 
 | Rule ID | Resource (`file`) | Justification |
 | :--- | :--- | :--- |
+| `aws-s3-enable-bucket-logging` | `aws_s3_bucket.cloudtrail` (`terraform/logging.tf`) | Intentional decision: logging an S3 bucket into itself creates an infinite delivery loop, and deploying a separate access-log bucket (requiring an extra bucket, dedicated lifecycle rule, and `logging.s3.amazonaws.com` policy condition) is omitted to keep the audit footprint minimal. |
 | `aws-ec2-no-public-egress-sgr` | `aws_security_group_rule.bastion_out_https` (`terraform/security_groups.tf`) | Intentional architectural decision: the Bastion Host requires outbound TCP/443 (`0.0.0.0/0`) to fetch Amazon Linux 2023 `dnf` security updates from dynamic AWS CDN IPs and to relay Alertmanager HTTPS alerts to `api.telegram.org`, whose edge IPs rotate dynamically. Non-HTTPS internet egress is blocked, and private subnet egress is restricted strictly to `10.0.0.0/16`. |
 | `aws-iam-no-policy-wildcards` | `aws_iam_role_policy.cloudtrail_cw_policy` & `aws_iam_role_policy.vpc_flow_logs_policy` (`terraform/logging.tf`) | AWS CloudTrail and AWS VPC Flow Logs dynamically create per-region and per-ENI log streams at runtime; the `:log-stream:*` suffix is strictly scoped to each service's dedicated CloudWatch Log Group ARN (`/aws/cloudtrail/tm471-trail` and `/aws/vpc/tm471-flow-logs`) and grants zero access to other log groups. |
 
@@ -221,13 +222,28 @@ Every suppression in Terraform carries an inline comment and is documented below
 ## Cost & Cleanup Order
 
 - **Instance & Storage Cost:** Uses three Free-Tier-eligible `t3.micro` instances. Note that AWS charges `$0.005/hour` for an Elastic IP while unassociated (or if multiple EIPs run outside Free Tier limits), and `$1/month` prorated for the customer-managed KMS key (scheduled for 7-day deletion upon destroy).
-- **Teardown Order:**
-  1. Kill any local background SSH port-forwarding processes (`pkill -f "ssh -f -N"`).
-  2. Destroy all Terraform-managed infrastructure (EC2, EIP, VPC, CloudTrail, Flow Logs, S3 CloudTrail bucket, KMS key):
+- **Teardown Order (`force_destroy = false` Audit Protection):**
+  Because `aws_s3_bucket.cloudtrail` sets `force_destroy = false`, running `terraform destroy` while the bucket holds CloudTrail objects intentionally fails with `BucketNotEmpty` so audit evidence is never deleted by accident. When an intentional full teardown is required, run the steps in this exact order:
+  1. Kill any local background SSH port-forwarding processes:
+     ```bash
+     pkill -f "ssh -f -N" || true
+     ```
+  2. Stop CloudTrail from writing new objects during cleanup, then purge all object versions and delete markers from the versioned CloudTrail bucket:
+     ```bash
+     ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+     AUDIT_BUCKET="tm471-cloudtrail-logs-${ACCOUNT_ID}"
+
+     aws cloudtrail stop-logging --name tm471-multi-region-trail
+
+     aws s3api list-object-versions --bucket "${AUDIT_BUCKET}" --output json        | jq -c '{Objects: ([.Versions[]?, .DeleteMarkers[]?] | map({Key, VersionId})), Quiet: true}'        | awk 'length($0) > 35'        | while read -r batch; do
+           aws s3api delete-objects --bucket "${AUDIT_BUCKET}" --delete "${batch}"
+         done
+     ```
+  3. Destroy all Terraform-managed infrastructure (EC2, EIP, VPC, CloudTrail, Flow Logs, the now-empty CloudTrail S3 bucket, and KMS key):
      ```bash
      terraform -chdir=terraform destroy -var="admin_ip=0.0.0.0/32"
      ```
-  3. Keep `tm471-tfstate-22512518` if you plan to redeploy later, or delete it last once `terraform destroy` completes.
+  4. Keep `tm471-tfstate-22512518` if you plan to redeploy later, or empty its versions and delete it last after `terraform destroy` succeeds.
 
 ---
 

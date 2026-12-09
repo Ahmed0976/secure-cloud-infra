@@ -54,10 +54,12 @@ resource "aws_kms_key" "logs" {
   }
 }
 
-# Dedicated private, versioned, KMS-encrypted S3 bucket for CloudTrail
+# Dedicated private, versioned, KMS-encrypted S3 bucket for CloudTrail.
+# Justification: Self-referential S3 server access logging creates an infinite log-delivery loop, and a separate access-log bucket (with its own lifecycle rule and policy condition) is omitted in this single-account baseline while CloudTrail itself audits control-plane access.
+#tfsec:ignore:aws-s3-enable-bucket-logging
 resource "aws_s3_bucket" "cloudtrail" {
   bucket        = "tm471-cloudtrail-logs-${data.aws_caller_identity.current.account_id}"
-  force_destroy = true
+  force_destroy = false
 
   tags = {
     Name = "tm471-cloudtrail-logs"
@@ -91,12 +93,6 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "cloudtrail" {
     }
     bucket_key_enabled = true
   }
-}
-
-resource "aws_s3_bucket_logging" "cloudtrail" {
-  bucket        = aws_s3_bucket.cloudtrail.id
-  target_bucket = aws_s3_bucket.cloudtrail.id
-  target_prefix = "s3-access-logs/"
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "cloudtrail" {
