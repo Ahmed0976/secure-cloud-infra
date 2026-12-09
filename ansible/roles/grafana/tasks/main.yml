@@ -27,6 +27,7 @@
   ansible.builtin.unarchive:
     src: "{{ playbook_dir }}/files/grafana-{{ grafana_version }}.linux-amd64.tar.gz"
     dest: /opt/grafana
+    creates: /opt/grafana/bin/grafana
     extra_opts: [--strip-components=1]
     owner: grafana
     group: grafana
@@ -99,7 +100,16 @@
     state: started
     enabled: true
 
-- name: Ensure existing SQLite admin password matches vaulted credential
+- name: Wait for Grafana HTTP API and SQLite migrations to become ready
+  ansible.builtin.uri:
+    url: "http://localhost:{{ grafana_port }}/api/health"
+    status_code: 200
+  register: grafana_health
+  until: grafana_health.status == 200
+  retries: 20
+  delay: 2
+
+- name: Synchronize SQLite admin password when grafana.ini changes
   ansible.builtin.command:
     argv:
       - /opt/grafana/bin/grafana

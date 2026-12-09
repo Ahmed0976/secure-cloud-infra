@@ -10,7 +10,7 @@ http_port = {{ grafana_port }}
 
 [security]
 admin_user = {{ grafana_admin_user }}
-admin_password = {{ vault_grafana_admin_password }}
+admin_password = """{{ vault_grafana_admin_password }}"""
 disable_initial_admin_creation = false
 
 [auth.anonymous]

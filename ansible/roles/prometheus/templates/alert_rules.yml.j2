@@ -1,3 +1,4 @@
+{% raw %}
 groups:
   - name: infrastructure_alerts
     rules:
@@ -7,8 +8,11 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "Instance {{ $labels.instance }} ({{ $labels.role }}) is down"
-          description: "Prometheus failed to scrape {{ $labels.instance }} (job={{ $labels.job }}, role={{ $labels.role }}) for 2 minutes. Check EC2 instance status in AWS Console, Security Group port 9100 rules, and 'systemctl status node_exporter' on the host first."
+          summary: >-
+            Instance {{ $labels.instance }} ({{ $labels.role }}) is down
+          description: >-
+            Prometheus failed to scrape {{ $labels.instance }} (job={{ $labels.job }}, role={{ $labels.role }}) for 2 minutes.
+            Check EC2 instance status in AWS Console, Security Group port 9100 rules, and systemctl status node_exporter on the host first.
 
       - alert: HighCpuUsage
         expr: 100 - (avg by (instance, role) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85
@@ -16,8 +20,11 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "High CPU usage on {{ $labels.instance }} ({{ $labels.role }})"
-          description: "CPU utilization on {{ $labels.instance }} has exceeded 85% for 10 minutes (current: {{ $value | printf \"%.1f\" }}%). Check top CPU-consuming processes via 'top' or 'ps aux --sort=-%cpu' first."
+          summary: >-
+            High CPU usage on {{ $labels.instance }} ({{ $labels.role }})
+          description: >-
+            CPU utilization on {{ $labels.instance }} has exceeded 85% for 10 minutes (current: {{ $value | printf "%.1f" }}%).
+            Check top CPU-consuming processes via top or ps aux --sort=-%cpu first.
 
       - alert: HighMemoryUsage
         expr: (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 < 10
@@ -25,8 +32,11 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Low available memory on {{ $labels.instance }} ({{ $labels.role }})"
-          description: "Available memory on {{ $labels.instance }} has remained under 10% for 10 minutes (available: {{ $value | printf \"%.1f\" }}%). Check per-process memory footprint with 'ps aux --sort=-%mem' and kernel OOM events in 'journalctl -k' first."
+          summary: >-
+            Low available memory on {{ $labels.instance }} ({{ $labels.role }})
+          description: >-
+            Available memory on {{ $labels.instance }} has remained under 10% for 10 minutes (available: {{ $value | printf "%.1f" }}%).
+            Check per-process memory footprint with ps aux --sort=-%mem and kernel OOM events in journalctl -k first.
 
       - alert: LowDiskSpace
         expr: (1 - (node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"})) * 100 > 85
@@ -34,5 +44,9 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Low root disk space on {{ $labels.instance }} ({{ $labels.role }})"
-          description: "Root filesystem (/) usage on {{ $labels.instance }} has exceeded 85% for 10 minutes (used: {{ $value | printf \"%.1f\" }}%). Check large log or TSDB directories under /var/log and /var/lib/prometheus using 'du -xhd1 /' first."
+          summary: >-
+            Low root disk space on {{ $labels.instance }} ({{ $labels.role }})
+          description: >-
+            Root filesystem (/) usage on {{ $labels.instance }} has exceeded 85% for 10 minutes (used: {{ $value | printf "%.1f" }}%).
+            Check large log or TSDB directories under /var/log and /var/lib/prometheus using du -xhd1 / first.
+{% endraw %}

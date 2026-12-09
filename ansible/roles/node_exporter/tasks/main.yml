@@ -10,6 +10,7 @@
   unarchive:
     src: "{{ playbook_dir }}/files/node_exporter-1.8.2.linux-amd64.tar.gz"
     dest: /tmp/
+    creates: /tmp/node_exporter-1.8.2.linux-amd64/node_exporter
 
 - name: Copy node_exporter binary to /usr/local/bin
   copy:

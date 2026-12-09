@@ -22,6 +22,7 @@
   ansible.builtin.unarchive:
     src: "{{ playbook_dir }}/files/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz"
     dest: /tmp/
+    creates: "/tmp/prometheus-{{ prometheus_version }}.linux-amd64/prometheus"
 
 - name: Copy prometheus binaries
   ansible.builtin.copy:
