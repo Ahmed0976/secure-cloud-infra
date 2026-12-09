@@ -1,15 +1,12 @@
-# Get latest Amazon Linux 2 AMI
-data "aws_ami" "amazon_linux_2" {
-  most_recent = true
-  owners      = ["amazon"]
-
-  filter {
-    name   = "name"
-    values = ["amzn2-ami-hvm-*-x86_64-gp2"]
-  }
+# Latest Amazon Linux 2023 x86_64 AMI via official AWS SSM public parameter.
+# Using the canonical SSM parameter is more reliable than AMI name wildcard
+# filtering because AWS updates it atomically to the latest validated release
+# without matching deprecated, release-candidate, or variant image names.
+data "aws_ssm_parameter" "al2023_ami" {
+  name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
 }
 
-# Upload your SSH public key to AWS
+# Upload SSH public key to AWS
 resource "aws_key_pair" "project_key" {
   key_name   = "tm471-project-key"
   public_key = file("~/.ssh/aws-project-key.pub")
@@ -17,7 +14,7 @@ resource "aws_key_pair" "project_key" {
 
 # 1. Bastion Host (Public Subnet)
 resource "aws_instance" "bastion" {
-  ami                         = data.aws_ami.amazon_linux_2.id
+  ami                         = nonsensitive(data.aws_ssm_parameter.al2023_ami.value)
   instance_type               = var.instance_type
   subnet_id                   = aws_subnet.public.id
   vpc_security_group_ids      = [aws_security_group.bastion_sg.id]
@@ -35,7 +32,7 @@ resource "aws_instance" "bastion" {
 
 # 2. App / Web Server (Private Subnet)
 resource "aws_instance" "app_server" {
-  ami                    = data.aws_ami.amazon_linux_2.id
+  ami                    = nonsensitive(data.aws_ssm_parameter.al2023_ami.value)
   instance_type          = var.instance_type
   subnet_id              = aws_subnet.private.id
   vpc_security_group_ids = [aws_security_group.private_sg.id]
@@ -51,9 +48,9 @@ resource "aws_instance" "app_server" {
   }
 }
 
-# 3. Monitoring Server - Prometheus & Grafana (Private Subnet)
+# 3. Monitoring Server - Prometheus, Alertmanager & Grafana (Private Subnet)
 resource "aws_instance" "monitoring_server" {
-  ami                    = data.aws_ami.amazon_linux_2.id
+  ami                    = nonsensitive(data.aws_ssm_parameter.al2023_ami.value)
   instance_type          = var.instance_type
   subnet_id              = aws_subnet.private.id
   vpc_security_group_ids = [aws_security_group.private_sg.id]
