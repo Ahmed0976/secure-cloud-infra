@@ -35,6 +35,16 @@
     - prometheus
     - promtool
 
+- name: Render and validate Prometheus alert rules
+  ansible.builtin.template:
+    src: alert_rules.yml.j2
+    dest: /etc/prometheus/rules/alert_rules.yml
+    owner: prometheus
+    group: prometheus
+    mode: '0644'
+    validate: '/usr/local/bin/promtool check rules %s'
+  notify: Restart prometheus
+
 - name: Render prometheus.yml from inventory targets
   ansible.builtin.template:
     src: prometheus.yml.j2
