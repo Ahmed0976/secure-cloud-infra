@@ -1,20 +1,44 @@
-cat << 'EOF' > .gitignore
-# Terraform
-.terraform/
+# Terraform directories & state
+**/.terraform/*
 *.tfstate
 *.tfstate.*
-*.tfvars
-tfplan
-.terraform.lock.hcl
+crash.log
+crash.*.log
 
-# SSH & Keys
+# Terraform plans & variable values
+tfplan
+*.tfplan
+*.tfvars
+*.tfvars.json
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Keep provider lockfile tracked
+!.terraform.lock.hcl
+
+# Ansible generated inventory, vault password & retry files
+ansible/inventory.ini
+*.retry
+.vault_pass
+.vault_pass.txt
+*vault_pass*
+
+# Ansible downloaded archives (keep directory via .gitkeep)
+ansible/files/*.tar.gz
+ansible/files/*.tgz
+
+# SSH & private keys
 *.pem
 *.key
 id_rsa*
 id_ed25519*
+aws-project-key*
 
-# OS & Editor
+# OS & editor files
 .DS_Store
 .vscode/
-EOF
-ansible/files/*.tar.gz
+.idea/
