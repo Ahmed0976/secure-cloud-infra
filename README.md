@@ -1,0 +1,238 @@
+# Secure Cloud Infrastructure with Monitoring & Alerting
+
+A production-minded, DevSecOps-hardened AWS infrastructure built with **Terraform** and **Ansible** on **Amazon Linux 2023**.
+It isolates application and observability workloads inside a zero-internet private subnet behind an Elastic-IP Bastion Host, enforces CIS Level 1 host hardening,IMDSv2, KMS-encrypted CloudTrail and VPC Flow Logs, and provides real-time metrics, dashboards, and end-to-end alerting with **Prometheus**, **Grafana**, and **Alertmanager**.
+Every infrastructure commit is gated by a strict **GitHub Actions** pipeline running `terraform fmt`, `terraform validate`, and `tfsec` (`soft_fail: false`).
+
+---
+
+## Architecture
+
+```text
+                                   Internet
+                                      |
+                         Admin IP (x.x.x.x/32) :22
+                                      |
+                             Internet Gateway
+                                      |
++-------------------------- AWS VPC (10.0.0.0/16) --------------------------+
+|                                                                           |
+|  Public Subnet (10.0.1.0/24)           Private Subnet (10.0.2.0/24)       |
+|  map_public_ip_on_launch = false       No route to 0.0.0.0/0 (Zero NAT)   |
+|  +-----------------------------+       +-------------------------------+  |
+|  | Bastion Host (AL2023)       |       | App Server (AL2023)           |  |
+|  | - Dedicated Elastic IP      |--SSH->| - Node Exporter :9100         |  |
+|  | - Node Exporter :9100       |       +-------------------------------+  |
+|  | - Allowlisted HTTPS Relay   |                                          |
+|  |   (:8888 -> api.telegram)   |       +-------------------------------+  |
+|  +-----------------------------+       | Monitoring Server (AL2023)    |  |
+|         ^               ^              | - Node Exporter :9100         |  |
+|         | :9100 scrape  | :8888 relay  | - Prometheus    :9090         |  |
+|         +---------------+--------------| - Alertmanager  :9093         |  |
+|                                        | - Grafana       :3000         |  |
+|                                        +-------------------------------+  |
+|                                                                           |
+|  Audit & Telemetry:                                                       |
+|  - Multi-Region AWS CloudTrail (Log Validation + KMS) -> Private S3 + CW  |
+|  - AWS VPC Flow Logs (ALL traffic) -> KMS-Encrypted CloudWatch Log Group  |
++---------------------------------------------------------------------------+
+```
+
+---
+
+## Prerequisites
+
+- **AWS Account** with an IAM deployment principal configured via `aws configure` (`eu-west-1`).
+- **Terraform** `>= 1.11.0` (required for native S3 state locking via `use_lockfile = true`).
+- **Ansible** `>= 2.14` (`ansible-core`).
+- **CLI Utilities:** `aws`, `jq`, `curl`, `ssh`, `ssh-keyscan`.
+
+---
+
+## One-Time Bootstrap
+
+### 1. S3 Remote State Bucket (Must Exist Before First `terraform init`)
+Terraform stores its state in `tm471-tfstate-22512518` with native S3 `.tflock` locking, versioning, server-side encryption, and public access blocked:
+
+```bash
+aws s3api create-bucket \
+  --bucket tm471-tfstate-22512518 \
+  --region eu-west-1 \
+  --create-bucket-configuration LocationConstraint=eu-west-1
+
+aws s3api put-bucket-versioning \
+  --bucket tm471-tfstate-22512518 \
+  --versioning-configuration Status=Enabled
+
+aws s3api put-bucket-encryption \
+  --bucket tm471-tfstate-22512518 \
+  --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+
+aws s3api put-public-access-block \
+  --bucket tm471-tfstate-22512518 \
+  --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+```
+
+### 2. SSH Key Pair
+Generate the dedicated ED25519 key pair outside the repository (never committed):
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/aws-project-key -C "tm471-project"
+```
+
+### 3. Terraform Variables (`terraform/terraform.tfvars`)
+Create `terraform/terraform.tfvars` (gitignored) with your administrator public IP in `/32` CIDR notation:
+
+```hcl
+admin_ip = "YOUR_PUBLIC_IP/32"
+```
+
+### 4. Ansible Vault Password & Encrypted Secrets
+Secrets are never stored in plaintext in Git. Create `.vault_pass` (gitignored) at the repository root and encrypt `ansible/group_vars/monitoring/vault.yml`:
+
+```bash
+umask 077
+printf '%s\n' 'CHOOSE_A_STRONG_VAULT_PASSWORD' > .vault_pass
+
+ansible-vault create ansible/group_vars/monitoring/vault.yml --vault-password-file .vault_pass
+```
+
+Populate `ansible/group_vars/monitoring/vault.yml` with:
+
+```yaml
+---
+vault_telegram_bot_token: "<YOUR_TELEGRAM_BOT_TOKEN>"
+vault_telegram_chat_id: <YOUR_NUMERIC_TELEGRAM_CHAT_ID>
+vault_grafana_admin_password: "<YOUR_STRONG_GRAFANA_ADMIN_PASSWORD>"
+```
+
+### 5. Download Monitoring Tarballs Offline (`ansible/files/`)
+Because the private subnet intentionally has **no NAT Gateway and no internet route**, target instances cannot download binaries from GitHub/Grafana CDNs directly, and committing ~240 MB of release tarballs to Git bloats repository history. Instead, fetch the pinned release archives onto the Ansible control node once:
+
+```bash
+./scripts/fetch_archives.sh
+```
+
+---
+
+## Full Run Order
+
+> **Warning on Instance Recreation:** Modifying the AMI parameter or instance immutable attributes recreates EC2 instances and assigns new private IPs (while the Bastion Elastic IP remains static). Always re-run steps 3 and 4 after any `terraform apply` that replaces instances.
+
+```bash
+# 1. Initialize Terraform (use -reconfigure whenever backend settings change)
+terraform -chdir=terraform init -reconfigure
+
+# 2. Validate, plan, and apply AWS infrastructure
+terraform -chdir=terraform validate
+terraform -chdir=terraform plan -var="admin_ip=$(curl -s ifconfig.me)/32" -out=tfplan
+terraform -chdir=terraform apply tfplan
+
+# 3. Generate ansible/inventory.ini dynamically from Terraform JSON outputs
+./scripts/generate_inventory.sh
+
+# 4. Populate ~/.ssh/known_hosts for Bastion and (via Bastion) both private hosts
+./scripts/bootstrap_known_hosts.sh
+
+# 5. Harden all hosts and deploy Node Exporter, Alertmanager, Prometheus, and Grafana
+cd ansible
+ansible-playbook site.yml
+```
+
+---
+
+## Accessing Web Interfaces via SSH Tunnels
+
+Grafana (`:3000`), Prometheus (`:9090`), and Alertmanager (`:9093`) run on the private monitoring server and have no public exposure. Forward all three ports through the Bastion Elastic IP:
+
+```bash
+BASTION_IP="$(terraform -chdir=terraform output -raw bastion_public_ip)"
+MON_IP="$(terraform -chdir=terraform output -raw monitoring_server_private_ip)"
+
+ssh -f -N -i ~/.ssh/aws-project-key \
+  -L 3000:${MON_IP}:3000 \
+  -L 9090:${MON_IP}:9090 \
+  -L 9093:${MON_IP}:9093 \
+  ec2-user@${BASTION_IP}
+```
+
+- **Grafana:** `http://127.0.0.1:3000` (user: `admin`, password: `vault_grafana_admin_password`, anonymous access disabled; pre-provisioned with `TM471 Infrastructure Overview` dashboard).
+- **Prometheus:** `http://127.0.0.1:9090` (scrapes `bastion`, `app`, and `monitoring` every `15s` with `role` labels).
+- **Alertmanager:** `http://127.0.0.1:9093` (grouped by `alertname` and `instance`).
+
+### Sending an End-to-End Test Alert
+
+With the SSH tunnel active (or directly from the monitoring host), push a synthetic alert to Alertmanager's v2 API and confirm delivery on Telegram:
+
+```bash
+curl -s -X POST http://127.0.0.1:9093/api/v2/alerts \
+  -H "Content-Type: application/json" \
+  -d '[{
+    "labels": {
+      "alertname": "EndToEndTestAlert",
+      "instance": "monitoring:9100",
+      "role": "monitoring",
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "Manual end-to-end alerting pipeline verification",
+      "description": "Confirms Alertmanager -> Bastion allowlisted HTTPS relay -> Telegram delivery."
+    }
+  }]'
+```
+
+---
+
+## Alerting Rules and Thresholds
+
+Defined in `ansible/roles/prometheus/templates/alert_rules.yml.j2` and validated by `promtool check rules`:
+
+| Alert | Expression | `for` | Severity | Rationale for `for` Duration |
+| :--- | :--- | :--- | :--- | :--- |
+| `InstanceDown` | `up == 0` | `2m` | `critical` | Equals 8 consecutive missed 15s scrapes—prevents false pages on single packet drops or `sshd`/service reloads while alerting rapidly on genuine host failures. |
+| `HighCpuUsage` | `100 - (avg by (instance, role) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85` | `10m` | `warning` | Filters short, legitimate CPU bursts (such as `dnf` security updates or TSDB compaction) and fires only on sustained saturation. |
+| `HighMemoryUsage` | `(node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 < 10` | `10m` | `warning` | Avoids transient page-cache spikes while catching genuine memory leaks before the Linux OOM killer terminates services. |
+| `LowDiskSpace` | `(1 - (node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs\|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs\|overlay"})) * 100 > 85` | `10m` | `warning` | Disk growth is gradual; 10 minutes confirms persistent root volume pressure (excluding ephemeral `tmpfs`/`overlay` mounts). |
+
+---
+
+## Security Decisions & Justified `tfsec` Exceptions
+
+### Architectural Security Controls
+1. **Amazon Linux 2023 via SSM Public Parameter:** AL2 reached EOL on 30 June 2026. Resolving `/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64` guarantees AWS's latest canonical release without fragile AMI name wildcard matching, and host patching uses `dnf` (`security: true`).
+2. **Bastion Elastic IP & Disabled Subnet Public IP Auto-Assign:** Attaching a dedicated EIP to the Bastion allows `map_public_ip_on_launch = false` on the public subnet, eliminating accidental public exposure of future instances.
+3. **Strict SSH Host Key Verification:** `host_key_checking = True` is enforced in `ansible.cfg` with no `StrictHostKeyChecking=no` overrides; `scripts/bootstrap_known_hosts.sh` populates `~/.ssh/known_hosts` for the Bastion and scans private hosts through the verified Bastion tunnel.
+4. **IMDSv2 & Encrypted EBS:** Every EC2 instance enforces `http_tokens = "required"` (`hop_limit = 1`) to mitigate SSRF credential theft, and encrypts root EBS volumes at rest.
+5. **CloudTrail vs. VPC Flow Logs (Defense-in-Depth Auditing):**
+   - **CloudTrail** answers *"Who performed which AWS control-plane API action, when, and from where?"* (e.g., Security Group edits, IAM changes, instance launches), stored in a private, versioned, KMS-encrypted S3 bucket with log file integrity validation and 90-day lifecycle expiration.
+   - **VPC Flow Logs** answer *"What network packets actually traversed or were rejected by VPC network interfaces?"* (e.g., blocked SSH scans, lateral movement attempts), delivered to a KMS-encrypted CloudWatch Log Group with 30-day retention. Both are required because control-plane abuse and data-plane network reconnaissance occur on completely separate layers.
+6. **Allowlisted Bastion HTTPS Relay for Private Alerting:** Instead of adding a paid NAT Gateway that opens full outbound internet routing for private instances, a minimal Python `CONNECT` proxy bound strictly to the Bastion's private IP (`:8888`) forwards **only** `api.telegram.org:443` for Alertmanager.
+
+### Documented `tfsec` Suppressions (`soft_fail: false`)
+Every suppression in Terraform carries an inline comment and is documented below:
+
+| Rule ID | Resource (`file`) | Justification |
+| :--- | :--- | :--- |
+| `aws-ec2-no-public-egress-sgr` | `aws_security_group_rule.bastion_out_https` (`terraform/security_groups.tf`) | Intentional architectural decision: the Bastion Host requires outbound TCP/443 (`0.0.0.0/0`) to fetch Amazon Linux 2023 `dnf` security updates from dynamic AWS CDN IPs and to relay Alertmanager HTTPS alerts to `api.telegram.org`, whose edge IPs rotate dynamically. Non-HTTPS internet egress is blocked, and private subnet egress is restricted strictly to `10.0.0.0/16`. |
+| `aws-iam-no-policy-wildcards` | `aws_iam_role_policy.cloudtrail_cw_policy` & `aws_iam_role_policy.vpc_flow_logs_policy` (`terraform/logging.tf`) | AWS CloudTrail and AWS VPC Flow Logs dynamically create per-region and per-ENI log streams at runtime; the `:log-stream:*` suffix is strictly scoped to each service's dedicated CloudWatch Log Group ARN (`/aws/cloudtrail/tm471-trail` and `/aws/vpc/tm471-flow-logs`) and grants zero access to other log groups. |
+
+---
+
+## Cost & Cleanup Order
+
+- **Instance & Storage Cost:** Uses three Free-Tier-eligible `t3.micro` instances. Note that AWS charges `$0.005/hour` for an Elastic IP while unassociated (or if multiple EIPs run outside Free Tier limits), and `$1/month` prorated for the customer-managed KMS key (scheduled for 7-day deletion upon destroy).
+- **Teardown Order:**
+  1. Kill any local background SSH port-forwarding processes (`pkill -f "ssh -f -N"`).
+  2. Destroy all Terraform-managed infrastructure (EC2, EIP, VPC, CloudTrail, Flow Logs, S3 CloudTrail bucket, KMS key):
+     ```bash
+     terraform -chdir=terraform destroy -var="admin_ip=0.0.0.0/32"
+     ```
+  3. Keep `tm471-tfstate-22512518` if you plan to redeploy later, or delete it last once `terraform destroy` completes.
+
+---
+
+## Known Limitations
+
+- **Single Availability Zone (`eu-west-1a`):** Chosen intentionally for academic simplicity and zero cross-AZ data transfer charges; production deployments should span at least two AZs.
+- **Offline Private Subnet Patching:** Because private hosts have no NAT Gateway, OS package updates require either temporary outbound routing, VPC endpoints/private mirrors, or immutable AMI replacement via Terraform.
+- **SSH Bastion vs. AWS SSM Session Manager:** Inbound TCP/22 (restricted to `admin_ip/32`) is retained to support agentless Ansible over SSH and local port forwarding; migrating to SSM Session Manager would eliminate inbound port 22 completely.

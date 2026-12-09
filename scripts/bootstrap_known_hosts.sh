@@ -40,7 +40,7 @@ printf '%s\n' "${BASTION_KEYS}" >> "${KNOWN_HOSTS}"
 echo "Scanning private host keys (${APP_IP}, ${MON_IP}) via verified Bastion..."
 PRIVATE_KEYS=""
 for attempt in $(seq 1 18); do
-  PRIVATE_KEYS="$(ssh -i "${SSH_KEY}" -o StrictHostKeyChecking=yes "ec2-user@${BASTION_IP}" "ssh-keyscan -T 5 -H ${APP_IP} ${MON_IP} 2>/dev/null" || true)"
+  PRIVATE_KEYS="$(ssh -n -i "${SSH_KEY}" -o StrictHostKeyChecking=yes "ec2-user@${BASTION_IP}" "ssh-keyscan -T 5 -H ${APP_IP} ${MON_IP} 2>/dev/null" || true)"
   if printf '%s\n' "${PRIVATE_KEYS}" | grep -q "." && [[ "$(printf '%s\n' "${PRIVATE_KEYS}" | grep -c "^|1|")" -ge 2 ]]; then
     break
   fi
