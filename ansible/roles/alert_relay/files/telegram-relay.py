@@ -5,7 +5,7 @@ import socket
 import sys
 import threading
 
-ALLOWED_TARGETS = {("api.telegram.org", 443)}
+ALLOWED_TARGETS = {("api.telegram.org", 443), ("hc-ping.com", 443)}
 BUFFER_SIZE = 16384
 
 

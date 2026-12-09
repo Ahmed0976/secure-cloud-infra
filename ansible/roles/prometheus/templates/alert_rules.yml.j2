@@ -2,6 +2,14 @@
 groups:
   - name: infrastructure_alerts
     rules:
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: "Alerting pipeline heartbeat, always firing, not an incident"
+          description: "Forwarded to an external heartbeat check. If this stops arriving, the alerting path is broken."
+
       - alert: InstanceDown
         expr: up == 0
         for: 2m

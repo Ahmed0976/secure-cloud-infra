@@ -97,14 +97,24 @@ printf '%s\n' 'CHOOSE_A_STRONG_VAULT_PASSWORD' > .vault_pass
 ansible-vault create ansible/group_vars/monitoring/vault.yml --vault-password-file .vault_pass
 ```
 
-Populate `ansible/group_vars/monitoring/vault.yml` with:
+Populate `ansible/group_vars/monitoring/vault.yml` and `ansible/group_vars/bastion/vault.yml` (encrypting both with `ansible-vault`):
 
 ```yaml
+# ansible/group_vars/monitoring/vault.yml
 ---
 vault_telegram_bot_token: "<YOUR_TELEGRAM_BOT_TOKEN>"
 vault_telegram_chat_id: <YOUR_NUMERIC_TELEGRAM_CHAT_ID>
 vault_grafana_admin_password: "<YOUR_STRONG_GRAFANA_ADMIN_PASSWORD>"
+vault_healthchecks_watchdog_url: "https://hc-ping.com/<WATCHDOG_CHECK_UUID>"
 ```
+
+```yaml
+# ansible/group_vars/bastion/vault.yml
+---
+vault_healthchecks_bastion_url: "https://hc-ping.com/<BASTION_CHECK_UUID>"
+```
+
+> **Dead-Man's Switch Setup (`healthchecks.io`):** Create two separate checks on the free plan of [healthchecks.io](https://healthchecks.io), each configured with a **5-minute period**, a **10-minute grace time**, and email notifications, using the canonical `https://hc-ping.com/<uuid>` URL format (required by the Bastion relay allowlist). **Treat both ping URLs as secrets**—anyone who obtains a ping URL can spoof heartbeats and mask a real outage—and note that **deleting a check in `healthchecks.io` silently disables the dead-man's switch** because pings to a deleted UUID stop triggering missed-heartbeat alarms.
 
 ### 5. Download Monitoring Tarballs Offline (`ansible/files/`)
 Because the private subnet intentionally has **no NAT Gateway and no internet route**, target instances cannot download binaries from GitHub/Grafana CDNs directly, and committing ~240 MB of release tarballs to Git bloats repository history. Instead, fetch the pinned release archives onto the Ansible control node once:
@@ -189,6 +199,7 @@ Defined in `ansible/roles/prometheus/templates/alert_rules.yml.j2` and validated
 
 | Alert | Expression | `for` | Severity | Rationale for `for` Duration |
 | :--- | :--- | :--- | :--- | :--- |
+| `Watchdog` | `vector(1)` | *(immediate)* | `none` | Always-firing dead-man's switch routed exclusively to `healthchecks.io` (`repeat_interval: 1m`, never sent to Telegram). Paired with `bastion-heartbeat.timer` (`OnUnitActiveSec=5min`): a dead Bastion silences both checks, while a dead monitoring stack silences only `Watchdog`. |
 | `InstanceDown` | `up == 0` | `2m` | `critical` | Equals 8 consecutive missed 15s scrapes—prevents false pages on single packet drops or `sshd`/service reloads while alerting rapidly on genuine host failures. |
 | `HighCpuUsage` | `100 - (avg by (instance, role) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85` | `10m` | `warning` | Filters short, legitimate CPU bursts (such as `dnf` security updates or TSDB compaction) and fires only on sustained saturation. |
 | `HighMemoryUsage` | `(node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 < 10` | `10m` | `warning` | Avoids transient page-cache spikes while catching genuine memory leaks before the Linux OOM killer terminates services. |

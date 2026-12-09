@@ -1,5 +1,5 @@
 ---
-- name: Install allowlisted Telegram HTTPS relay script on Bastion
+- name: Install allowlisted HTTPS relay script on Bastion
   ansible.builtin.copy:
     src: telegram-relay.py
     dest: /usr/local/bin/telegram-relay.py
@@ -35,6 +35,60 @@
 - name: Enable and start alert-relay service
   ansible.builtin.systemd:
     name: alert-relay
+    daemon_reload: true
+    enabled: true
+    state: started
+
+# Separate Bastion heartbeat check: proves Bastion host and its HTTPS egress are
+# alive independently of Prometheus/Alertmanager (uses systemd timer rather than
+# cron because CIS hardening restricts cron via /etc/cron.allow).
+- name: Write vaulted Bastion Healthchecks ping URL to root-only environment file
+  ansible.builtin.copy:
+    dest: /etc/bastion-heartbeat.env
+    content: "HC_BASTION_URL={{ vault_healthchecks_bastion_url | trim }}\n"
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+
+- name: Create bastion-heartbeat oneshot systemd service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/bastion-heartbeat.service
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      [Unit]
+      Description=Bastion Dead-Man's Switch Heartbeat Ping
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      EnvironmentFile=/etc/bastion-heartbeat.env
+      ExecStart=/usr/bin/curl -fsS -m 10 --retry 3 ${HC_BASTION_URL}
+
+- name: Create bastion-heartbeat systemd timer (every 5 minutes)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/bastion-heartbeat.timer
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      [Unit]
+      Description=Periodic Bastion Dead-Man's Switch Heartbeat Timer
+
+      [Timer]
+      OnBootSec=2min
+      OnUnitActiveSec=5min
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
+
+- name: Enable and start bastion-heartbeat.timer
+  ansible.builtin.systemd:
+    name: bastion-heartbeat.timer
     daemon_reload: true
     enabled: true
     state: started
