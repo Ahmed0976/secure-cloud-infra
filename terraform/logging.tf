@@ -252,6 +252,7 @@ resource "aws_iam_role" "vpc_flow_logs" {
 }
 
 # Justification: AWS VPC Flow Logs dynamically creates one log stream per ENI ID inside this dedicated log group; wildcard is scoped strictly to /aws/vpc/tm471-flow-logs:log-stream:*.
+# Note: logs:DescribeLogGroups uses the log group ARN (not :log-stream:*) because CloudWatch Logs evaluates log-group discovery against the parent log-group resource before any stream-level write occurs.
 #tfsec:ignore:aws-iam-no-policy-wildcards
 resource "aws_iam_role_policy" "vpc_flow_logs_policy" {
   name = "tm471-vpc-flow-logs-policy"
@@ -268,6 +269,11 @@ resource "aws_iam_role_policy" "vpc_flow_logs_policy" {
           "logs:DescribeLogStreams"
         ]
         Resource = "${aws_cloudwatch_log_group.vpc_flow_logs.arn}:log-stream:*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["logs:DescribeLogGroups"]
+        Resource = "${aws_cloudwatch_log_group.vpc_flow_logs.arn}"
       }
     ]
   })
