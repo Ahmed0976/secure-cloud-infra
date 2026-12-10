@@ -72,6 +72,8 @@
       ExecStart=/usr/local/bin/prometheus \
         --config.file=/etc/prometheus/prometheus.yml \
         --storage.tsdb.path=/var/lib/prometheus/
+      Restart=on-failure
+      RestartSec=5
 
       [Install]
       WantedBy=multi-user.target

@@ -10,6 +10,19 @@ groups:
           summary: "Alerting pipeline heartbeat, always firing, not an incident"
           description: "Forwarded to an external heartbeat check. If this stops arriving, the alerting path is broken."
 
+      - alert: AlertmanagerDown
+        expr: up{job="alertmanager"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: >-
+            Alertmanager ({{ $labels.instance }}) is down
+          description: >-
+            Prometheus has failed to scrape Alertmanager at {{ $labels.instance }} for 5 minutes.
+            Note: this alert is visible in Prometheus and Grafana, but it cannot be delivered by Alertmanager because Alertmanager itself is down; external notification of this outage is covered by the Watchdog heartbeat check ceasing to arrive at healthchecks.io.
+            Check 'systemctl status alertmanager' and 'journalctl -u alertmanager' on the monitoring host first.
+
       - alert: InstanceDown
         expr: up == 0
         for: 2m

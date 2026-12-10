@@ -167,7 +167,7 @@ ssh -f -N -i ~/.ssh/aws-project-key \
 ```
 
 - **Grafana:** `http://127.0.0.1:3000` (user: `admin`, password: `vault_grafana_admin_password`, anonymous access disabled; pre-provisioned with `TM471 Infrastructure Overview` dashboard).
-- **Prometheus:** `http://127.0.0.1:9090` (scrapes `bastion`, `app`, and `monitoring` every `15s` with `role` labels).
+- **Prometheus:** `http://127.0.0.1:9090` (scrapes `prometheus`, `alertmanager`, and `node_exporter` on `bastion`, `app`, and `monitoring` every `15s` with `role` labels, with `Restart=on-failure` systemd self-healing).
 - **Alertmanager:** `http://127.0.0.1:9093` (grouped by `alertname` and `instance`).
 
 ### Sending an End-to-End Test Alert
@@ -200,6 +200,7 @@ Defined in `ansible/roles/prometheus/templates/alert_rules.yml.j2` and validated
 | Alert | Expression | `for` | Severity | Rationale for `for` Duration |
 | :--- | :--- | :--- | :--- | :--- |
 | `Watchdog` | `vector(1)` | *(immediate)* | `none` | Always-firing dead-man's switch routed exclusively to `healthchecks.io` (`repeat_interval: 1m`, never sent to Telegram). Paired with `bastion-heartbeat.timer` (`OnUnitActiveSec=5min`): a dead Bastion silences both checks, while a dead monitoring stack silences only `Watchdog`. |
+| `AlertmanagerDown` | `up{job="alertmanager"} == 0` | `5m` | `critical` | Surfaces an Alertmanager crash directly in Prometheus and Grafana; because a down Alertmanager cannot deliver its own alert, external notification of this failure is covered by the `Watchdog` heartbeat ceasing to arrive at `healthchecks.io`. |
 | `InstanceDown` | `up == 0` | `2m` | `critical` | Equals 8 consecutive missed 15s scrapes—prevents false pages on single packet drops or `sshd`/service reloads while alerting rapidly on genuine host failures. |
 | `HighCpuUsage` | `100 - (avg by (instance, role) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85` | `10m` | `warning` | Filters short, legitimate CPU bursts (such as `dnf` security updates or TSDB compaction) and fires only on sustained saturation. |
 | `HighMemoryUsage` | `(node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 < 10` | `10m` | `warning` | Avoids transient page-cache spikes while catching genuine memory leaks before the Linux OOM killer terminates services. |
