@@ -1,7 +1,7 @@
 # Secure Cloud Infrastructure with Monitoring & Alerting
 
 A production-minded, DevSecOps-hardened AWS infrastructure built with **Terraform** and **Ansible** on **Amazon Linux 2023**.
-It isolates application and observability workloads inside a zero-internet private subnet behind an Elastic-IP Bastion Host, enforces CIS Level 1 host hardening,IMDSv2, KMS-encrypted CloudTrail and VPC Flow Logs, and provides real-time metrics, dashboards, and end-to-end alerting with **Prometheus**, **Grafana**, and **Alertmanager**.
+It isolates application and observability workloads inside a zero-internet private subnet behind an Elastic-IP Bastion Host, applies baseline host hardening (`dnf` security updates on the Bastion, `PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`, `/etc/cron.allow` restricted to `root` and `ec2-user`, and disabling `postfix` if installed), enforces IMDSv2 and KMS-encrypted CloudTrail and VPC Flow Logs, and provides real-time metrics, dashboards, and end-to-end alerting with **Prometheus**, **Grafana**, and **Alertmanager**.
 Every infrastructure commit is gated by a strict **GitHub Actions** pipeline running `terraform fmt`, `terraform validate`, and `tfsec` (`soft_fail: false`).
 
 ---
@@ -209,6 +209,9 @@ Defined in `ansible/roles/prometheus/templates/alert_rules.yml.j2` and validated
 ---
 
 ## Security Decisions & Justified `tfsec` Exceptions
+
+### Baseline Host Hardening vs. Full CIS Benchmark Profile
+The `hardening` Ansible role implements six targeted baseline controls (`dnf` security updates on the internet-connected Bastion, `PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`, `/etc/cron.allow` limited to `root` and `ec2-user`, and stopping/disabling `postfix` when present). A full CIS Amazon Linux 2023 Level 1 profile requires hundreds of additional controls—covering `auditd` rules, kernel `sysctl` network/memory parameters, filesystem mount options, disk partitioning, and package integrity verification—applied and audited with **OpenSCAP** or **ComplianceAsCode** profiles and formally reviewed; accordingly, this role is an honest baseline aligned with CIS guidance rather than a certified CIS Level 1 profile.
 
 ### Architectural Security Controls
 1. **Amazon Linux 2023 via SSM Public Parameter:** AL2 reached EOL on 30 June 2026. Resolving `/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64` guarantees AWS's latest canonical release without fragile AMI name wildcard matching, and host patching uses `dnf` (`security: true`).

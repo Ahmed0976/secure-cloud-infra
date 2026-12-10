@@ -1,5 +1,5 @@
 ---
-- name: Harden all EC2 instances (CIS Level 1)
+- name: Apply baseline SSH and service hardening
   hosts: all
   become: true
   roles:
