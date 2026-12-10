@@ -152,6 +152,12 @@ ansible-playbook site.yml
 
 ---
 
+### Reproducibility
+
+On **10 December 2026**, the entire stack underwent a full rebuild from code following an unplanned AMI replacement when AWS published a new Amazon Linux 2023 image to the canonical SSM parameter. All three EC2 instances (`bastion`, `app_server`, and `monitoring_server`) were destroyed and recreated with new private IP addresses (while the Bastion Elastic IP persisted), `./scripts/generate_inventory.sh` (followed by `./scripts/bootstrap_known_hosts.sh`) was re-run to regenerate inventory and host trust from Terraform outputs, and `ansible-playbook site.yml` completed across the fresh hosts with `failed=0`. Because the replacement was unplanned, any manual hotfix or undocumented host state on the previous instances would have been lost—proving that the repository code alone reproduces a working, hardened, and monitored environment end to end.
+
+---
+
 ## Accessing Web Interfaces via SSH Tunnels
 
 Grafana (`:3000`), Prometheus (`:9090`), and Alertmanager (`:9093`) run on the private monitoring server and have no public exposure. Forward all three ports through the Bastion Elastic IP:
