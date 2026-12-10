@@ -4,6 +4,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TF_DIR="${REPO_ROOT}/terraform"
 INV_FILE="${REPO_ROOT}/ansible/inventory.ini"
+RELAY_VARS_FILE="${REPO_ROOT}/ansible/group_vars/monitoring/relay.yml"
 SSH_KEY_EXPR="~/.ssh/aws-project-key"
 
 RAW_JSON="$(terraform -chdir="${TF_DIR}" output -json)"
@@ -46,4 +47,10 @@ monitoring
 ansible_ssh_common_args='-o ProxyCommand="ssh -W %h:%p -q -i ${SSH_KEY_EXPR} ec2-user@${BASTION_EIP}"'
 EOF
 
-echo "Generated ${INV_FILE} (bastion=${BASTION_EIP}, app=${APP_PRIV_IP}, monitoring=${MON_PRIV_IP})"
+mkdir -p "$(dirname "${RELAY_VARS_FILE}")"
+cat << EOF > "${RELAY_VARS_FILE}"
+---
+relay_host: "${BASTION_PRIV_IP}"
+EOF
+
+echo "Generated ${INV_FILE} and ${RELAY_VARS_FILE} (bastion_eip=${BASTION_EIP}, relay_host=${BASTION_PRIV_IP}, app=${APP_PRIV_IP}, monitoring=${MON_PRIV_IP})"

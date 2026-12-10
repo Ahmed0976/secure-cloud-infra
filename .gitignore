@@ -22,6 +22,7 @@ terraform.rc
 
 # Ansible generated inventory, vault password & retry files
 ansible/inventory.ini
+ansible/group_vars/monitoring/relay.yml
 *.retry
 .vault_pass
 .vault_pass.txt

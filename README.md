@@ -127,7 +127,7 @@ Because the private subnet intentionally has **no NAT Gateway and no internet ro
 
 ## Full Run Order
 
-> **Warning on Instance Recreation:** Modifying the AMI parameter or instance immutable attributes recreates EC2 instances and assigns new private IPs (while the Bastion Elastic IP remains static). Always re-run steps 3 and 4 after any `terraform apply` that replaces instances.
+> **Warning on Instance Recreation:** Modifying the AMI parameter or instance immutable attributes recreates EC2 instances and assigns new private IPs (while the Bastion Elastic IP remains static). In particular, **after any Bastion rebuild, re-run `./scripts/generate_inventory.sh` (which refreshes `ansible/group_vars/monitoring/relay.yml` with the new Bastion private IP), re-run `./scripts/bootstrap_known_hosts.sh`, and re-run `ansible-playbook site.yml` against `bastion` and `monitoring`**.
 
 ```bash
 # 1. Initialize Terraform (use -reconfigure whenever backend settings change)

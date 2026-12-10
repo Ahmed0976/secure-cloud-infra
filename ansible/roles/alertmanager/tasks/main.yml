@@ -37,6 +37,13 @@
   no_log: true
   notify: Restart alertmanager
 
+- name: Verify Bastion alert relay is reachable at relay_host before rendering config
+  ansible.builtin.wait_for:
+    host: "{{ relay_host }}"
+    port: "{{ alertmanager_relay_port }}"
+    timeout: 5
+    msg: "Bastion HTTPS relay at {{ relay_host }}:{{ alertmanager_relay_port }} did not respond within 5s. Re-run ./scripts/generate_inventory.sh and ensure alert-relay is running on the Bastion."
+
 - name: Render and validate alertmanager.yml configuration
   ansible.builtin.template:
     src: alertmanager.yml.j2
@@ -45,6 +52,7 @@
     group: alertmanager
     mode: '0640'
     validate: '/opt/alertmanager/amtool check-config %s'
+  no_log: true
   notify: Restart alertmanager
 
 - name: Create alertmanager systemd service
