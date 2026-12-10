@@ -17,6 +17,12 @@
   roles:
     - node_exporter
 
+- name: Configure 2 GiB EBS swap safety net on monitoring server only
+  hosts: monitoring
+  become: true
+  roles:
+    - monitoring_swap
+
 - name: Install Alertmanager on monitoring server
   hosts: monitoring
   become: true

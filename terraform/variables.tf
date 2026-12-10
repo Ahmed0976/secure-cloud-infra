@@ -28,7 +28,7 @@ variable "admin_ip" {
 }
 
 variable "instance_type" {
-  description = "Free Tier EC2 instance type"
+  description = "Default EC2 instance type (t3.micro = 1 GiB RAM, paired with 2 GiB EBS swap on monitoring; see README sizing section for t3.small 2 GiB RAM trade-off)"
   type        = string
   default     = "t3.micro"
 }

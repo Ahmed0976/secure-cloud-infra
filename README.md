@@ -248,6 +248,7 @@ Defined in `ansible/roles/prometheus/templates/alert_rules.yml.j2` and validated
 | `HighCpuUsage` | `100 - (avg by (instance, role) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85` | `10m` | `warning` | Filters short, legitimate CPU bursts (such as `dnf` security updates or TSDB compaction) and fires only on sustained saturation. |
 | `HighMemoryUsage` | `(node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 < 10` | `10m` | `warning` | Avoids transient page-cache spikes while catching genuine memory leaks before the Linux OOM killer terminates services. |
 | `LowDiskSpace` | `(1 - (node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs\|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs\|overlay"})) * 100 > 85` | `10m` | `warning` | Disk growth is gradual; 10 minutes confirms persistent root volume pressure (excluding ephemeral `tmpfs`/`overlay` mounts). |
+| `SwapUsageHigh` | `(node_memory_SwapFree_bytes / node_memory_SwapTotal_bytes) < 0.2 and node_memory_SwapTotal_bytes > 0` | `10m` | `warning` | Makes EBS swap consumption visible before page-thrashing degrades monitoring; sustained `<20%` free swap signals real RAM pressure rather than healthy headroom. |
 
 ---
 
@@ -274,6 +275,28 @@ Every suppression in Terraform carries an inline comment and is documented below
 | `aws-s3-enable-bucket-logging` | `aws_s3_bucket.cloudtrail` (`terraform/logging.tf`) | Intentional decision: logging an S3 bucket into itself creates an infinite delivery loop, and deploying a separate access-log bucket (requiring an extra bucket, dedicated lifecycle rule, and `logging.s3.amazonaws.com` policy condition) is omitted to keep the audit footprint minimal. |
 | `aws-ec2-no-public-egress-sgr` | `aws_security_group_rule.bastion_out_https` (`terraform/security_groups.tf`) | Intentional architectural decision: the Bastion Host requires outbound TCP/443 (`0.0.0.0/0`) to fetch Amazon Linux 2023 `dnf` security updates from dynamic AWS CDN IPs and to relay Alertmanager HTTPS alerts to `api.telegram.org`, whose edge IPs rotate dynamically. Non-HTTPS internet egress is blocked, and private subnet egress is restricted strictly to `10.0.0.0/16`. |
 | `aws-iam-no-policy-wildcards` | `aws_iam_role_policy.cloudtrail_cw_policy` & `aws_iam_role_policy.vpc_flow_logs_policy` (`terraform/logging.tf`) | AWS CloudTrail and AWS VPC Flow Logs dynamically create per-region and per-ENI log streams at runtime; the `:log-stream:*` suffix is strictly scoped to each service's dedicated CloudWatch Log Group ARN (`/aws/cloudtrail/tm471-trail` and `/aws/vpc/tm471-flow-logs`) and grants zero access to other log groups. |
+
+---
+
+## Monitoring Host Memory Sizing & EBS Swap Trade-off
+
+The `monitoring_server` runs four daemons concurrently—**Grafana**, **Prometheus** (in-memory TSDB head block + page cache), **Alertmanager**, and **Node Exporter**—on a default `t3.micro` instance (**1 GiB physical RAM**). Without swap, a query or compaction spike leaves the Linux kernel no option except invoking the **OOM killer** against Prometheus or Grafana, which `Restart=on-failure` then restarts straight back into the same memory wall, creating silent metric gaps during incidents.
+
+### What EBS Swap Actually Is (and Is Not)
+- The `monitoring_swap` Ansible role provisions a **2 GiB `/swapfile`** (`0600`, `/etc/fstab` persistent, `vm.swappiness=10`) **on `monitoring_server` only**, paired with the `SwapUsageHigh` alert (`SwapFree / SwapTotal < 0.2` for `10m`).
+- **Swap on an EBS `gp3` root volume is NOT extra RAM:** EBS is network-attached block storage with orders-of-magnitude higher latency than DRAM. Relying on EBS swap for active working sets hides memory pressure and converts a fast OOM kill into prolonged disk I/O page-thrashing that stalls scrapes and dashboard queries. Here it serves strictly as an emergency shock absorber for cold pages and brief spikes, with `vm.swappiness=10` keeping working sets in RAM and `SwapUsageHigh` surfacing pressure early.
+
+### Honest Sizing Alternative: `t3.micro` + Swap vs. `t3.small` (2 GiB RAM)
+
+Prices below were verified on **10 December 2026** for **`eu-west-1` (EU — Ireland, Linux On-Demand, Shared Tenancy)** via the official **AWS Price List Query API** (`AmazonEC2` service catalog backing the [Amazon EC2 On-Demand Pricing](https://aws.amazon.com/ec2/pricing/on-demand/) and [Amazon EBS Pricing](https://aws.amazon.com/ebs/pricing/) pages):
+
+| Option (`eu-west-1`) | Physical RAM | On-Demand Hourly | Monthly (730 hrs) | Free Tier & Promotional Credit Impact |
+| :--- | :--- | :--- | :--- | :--- |
+| **`t3.micro`** + 2 GiB `/swapfile` | 1 GiB | `$0.0114 / hr` | `$8.32 / mo` | Eligible for the classic 12-month AWS Free Tier (`750 hrs/mo` across all `t3.micro` instances; running 3 `t3.micro` hosts 24/7 uses `2,190 hrs/mo`). Carves 2 GiB out of the existing 8 GiB `gp3` root volume (`$0.00` extra bill, or **`$0.176 / mo`** at **`$0.088 / GB-month`** if 2 GiB of additional `gp3` storage is provisioned). |
+| **`t3.small`** (monitoring host) | 2 GiB | `$0.0228 / hr` | `$16.64 / mo` | Not covered by the classic 12-month `t3.micro` hourly allowance (`+$0.0114/hr` / `+$8.32/mo` over `t3.micro`). On newer credit-based AWS Free Tier / student promotional-credit accounts, both `t3.micro` and `t3.small` draw from USD credits (`t3.small` consumes `~$0.55/day` vs `~$0.27/day`). |
+
+- **Recommendation:** For a **live defense/demo host** that must hold both Prometheus and Grafana reliably (or any deployment backed by AWS promotional credits), **`t3.small` (2 GiB physical RAM)** is the recommended choice—at `~$0.55/day` during demo windows, doubling real DRAM eliminates page-thrashing risk completely while keeping a small swap buffer as last-resort insurance. Keeping `t3.micro` + 2 GiB swap as the repository default ensures zero-dollar compatibility with classic Free Tier accounts during short automated tests.
+- **Operational Fact (Resizing Without IP Churn):** Changing an EBS-backed EC2 instance's type (e.g., `t3.micro` -> `t3.small`) performs an **in-place stop-modify-start cycle, NOT an instance recreation**—both the monitoring host's **private VPC IP** and the Bastion's **Elastic IP** survive intact without regenerating SSH host keys or Alertmanager relay configs.
 
 ---
 

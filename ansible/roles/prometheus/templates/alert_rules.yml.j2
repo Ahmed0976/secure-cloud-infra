@@ -70,4 +70,17 @@ groups:
           description: >-
             Root filesystem (/) usage on {{ $labels.instance }} has exceeded 85% for 10 minutes (used: {{ $value | printf "%.1f" }}%).
             Check large log or TSDB directories under /var/log and /var/lib/prometheus using du -xhd1 / first.
+
+      - alert: SwapUsageHigh
+        expr: (node_memory_SwapFree_bytes / node_memory_SwapTotal_bytes) < 0.2 and node_memory_SwapTotal_bytes > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            High swap usage (>80%) on {{ $labels.instance }} ({{ $labels.role }})
+          description: >-
+            Free swap on {{ $labels.instance }} has remained under 20% of total swap for 10 minutes (free ratio: {{ $value | printf "%.2f" }}).
+            Swap usage on this EBS-backed monitoring host means memory pressure—not free memory—and risks severe I/O page-thrashing.
+            Inspect memory consumers with ps aux --sort=-%mem and consider resizing the monitoring instance to t3.small first.
 {% endraw %}

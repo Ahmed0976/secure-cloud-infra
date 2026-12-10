@@ -1,0 +1,59 @@
+---
+- name: Check whether /swapfile already exists
+  ansible.builtin.stat:
+    path: /swapfile
+  register: swapfile_stat
+
+- name: Allocate 2 GiB /swapfile with fallocate
+  ansible.builtin.command:
+    cmd: fallocate -l 2G /swapfile
+    creates: /swapfile
+  when: not swapfile_stat.stat.exists
+
+- name: Enforce root-only 0600 permissions on /swapfile
+  ansible.builtin.file:
+    path: /swapfile
+    owner: root
+    group: root
+    mode: '0600'
+
+- name: Check whether /swapfile already has a Linux swap signature
+  ansible.builtin.command:
+    cmd: blkid -p -s TYPE -o value /swapfile
+  register: swapfile_blkid
+  changed_when: false
+  failed_when: false
+
+- name: Format /swapfile with mkswap when not yet initialized
+  ansible.builtin.command:
+    cmd: mkswap /swapfile
+  when: swapfile_blkid.stdout | trim != 'swap'
+
+- name: Check currently active swap devices
+  ansible.builtin.command:
+    cmd: swapon --show=NAME --noheadings
+  register: active_swaps
+  changed_when: false
+
+- name: Enable /swapfile immediately when not active
+  ansible.builtin.command:
+    cmd: swapon /swapfile
+  when: "'/swapfile' not in active_swaps.stdout_lines"
+
+- name: Persist /swapfile in /etc/fstab across reboots
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    regexp: '^/swapfile\s+'
+    line: '/swapfile none swap sw 0 0'
+    owner: root
+    group: root
+    mode: '0644'
+    state: present
+
+- name: Set vm.swappiness=10 persistently so kernel prefers RAM over EBS swap
+  ansible.posix.sysctl:
+    name: vm.swappiness
+    value: '10'
+    sysctl_file: /etc/sysctl.d/99-swappiness.conf
+    state: present
+    reload: true
