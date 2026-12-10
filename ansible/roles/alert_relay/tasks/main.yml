@@ -39,17 +39,23 @@
     enabled: true
     state: started
 
-# Separate Bastion heartbeat check: proves Bastion host and its HTTPS egress are
-# alive independently of Prometheus/Alertmanager (uses systemd timer rather than
-# cron because CIS hardening restricts cron via /etc/cron.allow).
-- name: Write vaulted Bastion Healthchecks ping URL to root-only environment file
+# Separate Bastion heartbeat check: proves the Bastion host and its HTTPS egress are
+# alive independently of Prometheus/Alertmanager. A systemd timer is used because it
+# is declarative, ships with the OS, needs no cron.allow entry, and exposes its state
+# via 'systemctl list-timers', making it easier to manage from Ansible and demonstrate.
+- name: Write vaulted Bastion Healthchecks ping URL to root-only curl config
   ansible.builtin.copy:
-    dest: /etc/bastion-heartbeat.env
-    content: "HC_BASTION_URL={{ vault_healthchecks_bastion_url | trim }}\n"
+    dest: /etc/bastion-heartbeat.curlrc
+    content: "url = \"{{ vault_healthchecks_bastion_url | trim }}\"\n"
     owner: root
     group: root
     mode: '0600'
   no_log: true
+
+- name: Remove legacy /etc/bastion-heartbeat.env secret file
+  ansible.builtin.file:
+    path: /etc/bastion-heartbeat.env
+    state: absent
 
 - name: Create bastion-heartbeat oneshot systemd service
   ansible.builtin.copy:
@@ -65,9 +71,9 @@
 
       [Service]
       Type=oneshot
-      EnvironmentFile=/etc/bastion-heartbeat.env
-      ExecStart=/usr/bin/curl -fsS -m 10 --retry 3 ${HC_BASTION_URL}
+      ExecStart=/usr/bin/curl --config /etc/bastion-heartbeat.curlrc -fsS -m 10 --retry 3
 
+# Monotonic timers (OnBootSec/OnUnitActiveSec) fire relative to boot and last run rather than wall-clock OnCalendar schedules, so Persistent=true does not apply and is omitted.
 - name: Create bastion-heartbeat systemd timer (every 5 minutes)
   ansible.builtin.copy:
     dest: /etc/systemd/system/bastion-heartbeat.timer
@@ -81,7 +87,6 @@
       [Timer]
       OnBootSec=2min
       OnUnitActiveSec=5min
-      Persistent=true
 
       [Install]
       WantedBy=timers.target
