@@ -44,7 +44,8 @@ Every infrastructure commit is gated by a strict **GitHub Actions** pipeline run
 
 - **AWS Account** with an IAM deployment principal configured via `aws configure` (`eu-west-1`).
 - **Terraform** `>= 1.11.0` (required for native S3 state locking via `use_lockfile = true`).
-- **Ansible** `>= 2.14` (`ansible-core`).
+- **Ansible** `>= 2.14` (`ansible-core`), plus required Galaxy collections installed via:
+  `ansible-galaxy collection install -r ansible/collections/requirements.yml`
 - **CLI Utilities:** `aws`, `jq`, `curl`, `ssh`, `ssh-keyscan`.
 
 ---
