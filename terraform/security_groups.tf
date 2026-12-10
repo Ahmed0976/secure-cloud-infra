@@ -31,12 +31,12 @@ resource "aws_security_group_rule" "bastion_in_node_exporter" {
 
 resource "aws_security_group_rule" "bastion_in_alert_relay" {
   type                     = "ingress"
-  description              = "Allowlisted HTTPS relay for Alertmanager notifications from private subnet"
+  description              = "Allowlisted HTTPS relay for Alertmanager notifications from monitoring host only"
   security_group_id        = aws_security_group.bastion_sg.id
   from_port                = 8888
   to_port                  = 8888
   protocol                 = "tcp"
-  source_security_group_id = aws_security_group.private_sg.id
+  source_security_group_id = aws_security_group.alert_relay_client.id
 }
 
 resource "aws_security_group_rule" "bastion_out_vpc" {
@@ -133,4 +133,18 @@ resource "aws_security_group_rule" "private_out_vpc" {
   to_port           = 0
   protocol          = "-1"
   cidr_blocks       = [var.vpc_cidr]
+}
+
+# Marker Security Group attached exclusively to the monitoring host so only
+# Alertmanager can open tunnels through the Bastion HTTPS relay on TCP/8888.
+# Explicit egress = [] revokes AWS's default 0.0.0.0/0 egress rule on creation.
+resource "aws_security_group" "alert_relay_client" {
+  name        = "tm471-alert-relay-client"
+  description = "Marks the only host allowed to use the bastion HTTPS alert relay"
+  vpc_id      = aws_vpc.main.id
+  egress      = []
+
+  tags = {
+    Name = "tm471-alert-relay-client"
+  }
 }

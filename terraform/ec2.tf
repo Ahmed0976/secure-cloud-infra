@@ -73,12 +73,15 @@ resource "aws_instance" "app_server" {
 
 # 3. Monitoring Server - Prometheus, Alertmanager & Grafana (Private Subnet)
 resource "aws_instance" "monitoring_server" {
-  ami                    = nonsensitive(data.aws_ssm_parameter.al2023_ami.value)
-  instance_type          = var.instance_type
-  subnet_id              = aws_subnet.private.id
-  vpc_security_group_ids = [aws_security_group.private_sg.id]
-  key_name               = aws_key_pair.project_key.key_name
-  iam_instance_profile   = aws_iam_instance_profile.ec2_profile.name
+  ami           = nonsensitive(data.aws_ssm_parameter.al2023_ami.value)
+  instance_type = var.instance_type
+  subnet_id     = aws_subnet.private.id
+  vpc_security_group_ids = [
+    aws_security_group.private_sg.id,
+    aws_security_group.alert_relay_client.id,
+  ]
+  key_name             = aws_key_pair.project_key.key_name
+  iam_instance_profile = aws_iam_instance_profile.ec2_profile.name
 
   metadata_options {
     http_endpoint               = "enabled"
