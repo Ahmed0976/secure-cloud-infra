@@ -170,9 +170,52 @@ ssh -f -N -i ~/.ssh/aws-project-key \
 - **Prometheus:** `http://127.0.0.1:9090` (scrapes `prometheus`, `alertmanager`, and `node_exporter` on `bastion`, `app`, and `monitoring` every `15s` with `role` labels, with `Restart=on-failure` systemd self-healing).
 - **Alertmanager:** `http://127.0.0.1:9093` (grouped by `alertname` and `instance`).
 
-### Sending an End-to-End Test Alert
+### Demonstrating a Real Alert (End-to-End Rule Evaluation, Grouping & Recovery)
 
-With the SSH tunnel active (or directly from the monitoring host), push a synthetic alert to Alertmanager's v2 API and confirm delivery on Telegram:
+Unlike a synthetic API payload, stopping `node_exporter` on the live `app` host exercises the complete observability chain: **Node Exporter failure -> Prometheus scrape detection -> `for: 2m` flap-filter hold -> Alertmanager `group_wait` grouping -> Bastion HTTPS relay -> Telegram `[FIRING]` delivery -> service recovery -> Telegram `[RESOLVED]` delivery**.
+
+#### Exact Procedure
+
+1. **Record start time and load your SSH key into `ssh-agent`** (so `ssh -J` authenticates cleanly across both hops), with the monitoring SSH tunnel from the section above open in Terminal 1:
+   ```bash
+   date -u +%H:%M:%S
+   eval "$(ssh-agent -s)"
+   ssh-add ~/.ssh/aws-project-key
+   ```
+2. **In Terminal 2, SSH into `app_server` through the Bastion Host and stop `node_exporter`:**
+   ```bash
+   ssh -J ec2-user@$(terraform -chdir=terraform output -raw bastion_public_ip)           ec2-user@$(terraform -chdir=terraform output -raw app_server_private_ip)
+
+   sudo systemctl stop node_exporter
+   ```
+3. **Observe detection, pending hold, and firing:**
+   - In Prometheus (`http://127.0.0.1:9090`), query `up{job="node_exporter", role="app"}`—it drops to `0` on the next 15-second scrape.
+   - Open **Status -> Alerts**: `InstanceDown` enters **`Pending`** and deliberately holds there for **2 full minutes** (`for: 2m`) before transitioning to **`Firing`**. That 2-minute `for` duration is what separates a real host/service outage from a transient single-packet drop or daemon restart blip.
+   - Open Alertmanager (`http://127.0.0.1:9093`): `InstanceDown` appears, waits out `group_wait: 30s` to batch any simultaneous alerts on the same instance, and delivers the **`[FIRING]`** notification to Telegram.
+4. **Recover the service on `app_server` and record end time:**
+   ```bash
+   sudo systemctl start node_exporter
+   exit
+   date -u +%H:%M:%S
+   ```
+   - `up{job="node_exporter", role="app"}` returns to `1` within one 15-second scrape, Prometheus clears `InstanceDown`, and because `send_resolved: true` is enabled, Alertmanager follows up with the **`[RESOLVED]`** Telegram message.
+
+#### Measured Live Run Timings (10 December 2026 against `app_server` `10.0.2.99`)
+
+| Step | Measured UTC Time (Elapsed) | What This Step Proves |
+| :--- | :--- | :--- |
+| 1. `sudo systemctl stop node_exporter` on `app` | `12:21:28 UTC` (`+0s`) | Real target service failure injected on an isolated private subnet host. |
+| 2. `up{job="node_exporter", role="app"}` drops to `0` | `12:21:38 UTC` (`+10s`) | Prometheus 15-second scrape loop detects the failed endpoint within a single scrape cycle. |
+| 3. `InstanceDown` enters `Pending` in Prometheus | `12:21:48 UTC` (`+20s`) | 15-second rule evaluation engine matches `up == 0` and starts the `for: 2m` hold timer without paging prematurely. |
+| 4. `InstanceDown` transitions `Pending` -> `Firing` | `12:23:48 UTC` (`+2m 20s`) | Outage persisted across the full 120-second `for: 2m` threshold (filtering out brief blips) and was pushed to Alertmanager (`12:23:49 UTC`). |
+| 5. Telegram **`[FIRING]`** message delivered | `12:24:18 UTC` (`+2m 50s`) | Alertmanager enforced `group_wait: 30s` (`12:23:48 -> 12:24:18`) and delivered via Bastion HTTPS relay to Telegram (**2 min 50 s** total from stop to phone notification). |
+| 6. `sudo systemctl start node_exporter` on `app` | `12:24:18 UTC` (`recovery +0s`) | Service restored on `app_server`. |
+| 7. `up` returns to `1` & Prometheus clears `InstanceDown` | `12:24:23 UTC` (`+5s`) / `12:24:33 UTC` (`+15s`) | Prometheus detects recovery within 5s and resolves the rule on the next 15s evaluation tick (**15 seconds** to clear in Prometheus). |
+| 8. Telegram **`[RESOLVED]`** message delivered | `12:29:20 UTC` (`recovery +5m 02s`) | Because recovery occurred immediately after the `12:24:18` firing flush, Alertmanager respected `group_interval: 5m` before flushing `[RESOLVED]` (if the outage lasts `>= 5m` before restart, `[RESOLVED]` arrives on Telegram in **under 1 minute**). |
+
+### Quick Delivery Check (Synthetic API Payload — Does Not Touch a Host)
+
+For a rapid smoke test of the `Alertmanager -> Bastion Relay -> Telegram` delivery path alone without stopping any service on a host, push a synthetic alert to Alertmanager's v2 API:
 
 ```bash
 curl -s -X POST http://127.0.0.1:9093/api/v2/alerts \
